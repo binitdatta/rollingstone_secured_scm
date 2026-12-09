@@ -77,9 +77,10 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 
 ## Stack rules
 - **Versions (DEV-01)**:
-  - **Java 25 LTS**, conditionally. It holds only if the tested configurations on the BC-FIPS CMVP certificate
-    #4743 include Java 25. Otherwise use the newest Java LTS listed on that certificate (Boot 4.1 supports Java 17+).
-    Treat the Java version as provisional until G18 is closed.
+  - **Java 21 LTS**, for services and for the federal Keycloak. It is the newest LTS listed on BC-FIPS CMVP certificate
+    #4743, and G18 is closed.
+  - **BC-FIPS 2.0.0** (BC-FJA, certificate #4743) for services. **Never depend on an interim CMVP certificate.**
+    Keycloak moves to BC-FIPS 2.1.x only under a non-interim certificate (G21).
   - **Spring Boot 4.1.x** (Spring Framework 7, Spring Security 7) on the latest 4.1 patch, pinned through the BOM.
     No other Boot line is allowed.
   - **MySQL 8.4 LTS**.
@@ -91,6 +92,12 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   - **One realm per tenant** (`rollingstone-<tenant-key>`).
   - Services validate tokens with Spring Security's multi-issuer `AuthenticationManagerResolver`, which accepts
     only issuers on the tenant-registry allowlist. Tokens from unknown issuers are rejected before any JWKS fetch.
+  - **Workload tokens (DEV-12)**:
+    - Tenant-scoped service-to-service calls use `rollingstone-<service>-client` in the **tenant's own realm**.
+      On-behalf-of calls use same-realm token exchange.
+    - Tenant-less platform calls use the `rollingstone-platform` realm, whose tokens have no tenant.
+    - Per-tenant workload clients are created **only by automation from the realm template**. Never create or
+      edit clients by hand or through the admin console; change the template through a merge request.
 - **Human and public clients** (Angular, Android RF, chatbot UI) use Authorization Code + **PKCE (S256)**.
   Implicit and password grants are disabled, and so are offline tokens and self-registration (FEDRAMP §4, WMS §15).
 - **Machine-to-machine (DEV-04)**:
@@ -125,8 +132,8 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 
 ## FedRAMP rules (non-negotiable)
 - **FIPS-validated crypto only** (FEDRAMP §7): FIPS 140-3 validated modules in approved mode.
-  - Java uses the BC-FIPS validated JCE provider. The Java runtime must appear in the tested configurations on
-    CMVP certificate #4743 (DEV-01, G18).
+  - Java uses the BC-FIPS 2.0.0 validated JCE provider (certificate #4743), on Java 21, which is listed in the certificate's
+    tested configurations (DEV-01). Re-check the certificate before changing the BC-FIPS or Java version.
     Python, MySQL and Redis use a validated OpenSSL 3 FIPS provider.
     Keycloak runs in FIPS mode (strict mode alone is not enough) on the JDK that Keycloak supports for FIPS.
   - No MD5/SHA-1 for security purposes and no bcrypt/scrypt/argon2. Use PBKDF2 for any password hashing (FEDRAMP §4).

@@ -28,16 +28,17 @@ Only the text in the table below differs from the PDF; everything else is the PD
 | R1 | 2026-12-09 | The transactional database is MySQL instead of PostgreSQL. | Rollingstone decision; C1 |
 | R2 | 2026-12-09 | Version pins: MySQL 8.4 LTS, Java 25 LTS (conditional), Spring Boot 4.1.x / Spring Framework 7, Keycloak 26.x, Spring Security 7. MySQL has no row-level security, so tenant isolation in §02, §18 and §20 is enforced in the application, as `docs/specs/DEVIATIONS.md` DEV-02 requires. | DEV-01, DEV-02 |
 | R3 | 2026-12-09 | Quarkus removed: every adapter is a Spring Boot 4.1 service using the shared Rollingstone starters. | DEV-09; C7 |
+| R4 | 2026-12-09 | Java version settled at Java 21 LTS: BC-FIPS certificate #4743 (BC-FJA 2.0.0) lists Java 8, 11, 17 and 21, not 25. R2's "Java 25 LTS (conditional)" is replaced. | DEV-01; G18 |
 
 | Location | Original text (PDF) | Text in this document | Rev. |
 |---|---|---|---|
 | §02 diagram, layer "Data and integration" (prose and Mermaid) | PostgreSQL \| Kafka \| Redis \| workflow orchestration | MySQL 8.4 LTS \| Kafka \| Redis \| workflow orchestration | R1, R2 |
 | §02 table, row "Data plane" | Transactional PostgreSQL, Kafka events, Redis cache, object storage and analytical projections. | Transactional MySQL 8.4 LTS, Kafka events, Redis cache, object storage and analytical projections. | R1, R2 |
-| §20 table, row "Services" | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. | Java 25 LTS (conditional, see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). | R2, R3 |
+| §20 table, row "Services" | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. | Java 21 LTS (see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). | R2, R3, R4 |
 | §20 table, row "Security" | Keycloak, Spring Security, OPA or equivalent, cloud secret manager and workload identity. | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. | R2 |
 | §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | R1, R2 |
 
-- **Java 25 condition:** Java 25 holds only if the BC-FIPS CMVP certificate's tested configurations include it. Otherwise the newest Java LTS listed on that certificate applies (DEV-01, G18).
+- **Java version:** Java 21 LTS (R4). Java 25 was conditional in R2, but is not listed on BC-FIPS certificate #4743 (DEV-01; G18 closed).
 - **Superseded text:** the DEV entries in `docs/specs/DEVIATIONS.md` override any spec text they conflict with.
 - **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C7, C11, G18).
 - **Quarkus:** removed from §20 by R3 (DEV-09). Keycloak, a vendor component built on Quarkus, is not affected.
@@ -430,7 +431,7 @@ The reference stack favors Java-based enterprise services and Kubernetes, with G
 | Capability | Design specification |
 |---|---|
 | Experience | Angular/TypeScript; native Android/Kotlin; RF scanner SDKs. |
-| Services | Java 25 LTS (conditional, see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). |
+| Services | Java 21 LTS (see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). |
 | Security | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. |
 | Data and workflow | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
 | Cloud | GKE, regional managed database, object storage, load balancers, private networking and BigQuery analytics. |
