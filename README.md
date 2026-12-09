@@ -41,6 +41,40 @@ scripts/test-enforcer-rules.sh    # proves the Maven Enforcer bans (Quarkus, bcr
 (cd agents && uv sync --frozen && uv run ruff check . && uv run bandit -q -c pyproject.toml -r packages apps && uv run pytest)
 ```
 
+## Local stack
+
+MySQL 8.4 and Keycloak 26 with the `rollingstone-tenant-a` and `rollingstone-tenant-b` realms (ADR-0001 §6).
+Images are pinned by digest in `infra/images.env`, and the tests use the same pins.
+
+```bash
+infra/local/bootstrap.sh                                   # once: generates local passwords, workload keys, realms
+docker compose -f infra/local/compose.yaml up -d --wait    # MySQL on 127.0.0.1:3307, Keycloak on 127.0.0.1:8180
+docker compose -f infra/local/compose.yaml down -v         # stop and delete the local data
+```
+
+Everything `bootstrap.sh` generates is git-ignored:
+- `infra/local/.env` and `infra/local/.generated/` hold the image pins, database passwords and the RSA keys for
+  `private_key_jwt`.
+- `infra/local/.env.local` holds the service runtime settings.
+- `infra/keycloak/.generated/` holds the rendered realms and the synthetic test-user passwords.
+
+Keycloak runs in non-FIPS dev mode over HTTP on localhost (ADR-0001; G21). *Production:* FIPS strict mode, TLS and
+a separate federal deployment. MySQL requires TLS for every connection.
+
+## CI
+
+`.github/workflows/ci.yml` runs these jobs on every pull request and every push to `main`:
+- **validate:** gitleaks, the `Implements:` citation check, the security exceptions register, actionlint and the
+  Maven Enforcer.
+- **build:** unit tests, ArchUnit, and Ruff, Bandit and pytest for the Python workspace.
+- **integration:** the Testcontainers suites and the log scan.
+- **sast:** Semgrep and SpotBugs with FindSecBugs.
+- **sca-sbom:** CycloneDX SBOMs, Grype, OWASP Dependency-Check and pip-audit.
+- **package** (`main` only): a Jib image scanned by Trivy, pushed to GHCR, signed with keyless Cosign, and given SBOM
+  and provenance attestations.
+
+Every action is pinned to a commit SHA (ADR-0001 §5; FEDRAMP §13).
+
 ## Source of truth
 
 The authoritative specifications are `docs/specs/*.md`. Rollingstone deviations and binding decisions are

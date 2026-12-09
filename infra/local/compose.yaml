@@ -1,0 +1,70 @@
+# Rollingstone local stack: MySQL 8.4 and Keycloak 26 with the tenant realms imported.
+# Run infra/local/bootstrap.sh once, then: docker compose -f infra/local/compose.yaml up -d
+# Images are pinned by digest in infra/images.env (copied into the git-ignored infra/local/.env by bootstrap.sh);
+# Testcontainers uses the same pins. Kafka is not part of the local stack: tests start it.
+# Ports bind to 127.0.0.1 only. Synthetic data only (ADR-0001).
+#
+# POC: Keycloak runs start-dev in non-FIPS mode over HTTP on localhost (ADR-0001; G21).
+# Production: FIPS strict mode on FIPS-enabled hosts, TLS everywhere, a separate federal deployment with its own
+# database, keys, logs and backups (DEV-03, DEV-07).
+#
+# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03; FEDRAMP §9
+name: rollingstone
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:?run infra/local/bootstrap.sh first}
+    command:
+      - --sql-generate-invisible-primary-key=OFF
+      - --binlog-format=ROW
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --require-secure-transport=ON
+    env_file:
+      - .generated/mysql.env
+    ports:
+      - "127.0.0.1:${ROLLINGSTONE_MYSQL_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./mysql/rollingstone-users.sql.tmpl:/rollingstone/rollingstone-users.sql.tmpl:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:?run infra/local/bootstrap.sh first}
+    command: ["start-dev", "--import-realm"]
+    env_file:
+      - .generated/keycloak.env
+    environment:
+      KC_DB: mysql
+      KC_DB_URL: "jdbc:mysql://mysql:3306/keycloak?sslMode=REQUIRED&tlsVersions=TLSv1.3,TLSv1.2&characterEncoding=UTF-8"
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: "http://localhost:${ROLLINGSTONE_KEYCLOAK_PORT:-8180}"
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${ROLLINGSTONE_KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ../keycloak/.generated/realms:/opt/keycloak/data/import:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"status": "UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+volumes:
+  mysql-data:

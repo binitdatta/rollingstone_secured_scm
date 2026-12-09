@@ -1,0 +1,319 @@
+# Rollingstone CI on GitHub Actions (ADR-0001 §5).
+# Hardening: least-privilege permissions per job, third-party actions pinned to full commit SHAs (Dependabot
+# proposes updates), downloaded tools verified by SHA-256, no pull_request_target, no secrets in pull-request jobs.
+# Production: the same stages on a self-managed GitLab inside the federal boundary, with FIPS-enabled self-hosted
+# runners, an internal registry, FIPS-mode Keycloak in the integration stage and KMS-held Cosign keys (DEV-07).
+#
+# Implements: docs/plan/PHASE-2-FOUNDATION.md §4.2; ADR-0001 §5; FEDRAMP §5 "Enforcement", §13, §14;
+# DEV-01, DEV-02; CLAUDE.md "CI (ADR-0001)"
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  JAVA_VERSION: "21"
+  UV_VERSION: "0.13.13"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+  SEMGREP_IMAGE: "semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8"
+  PYYAML_VERSION: "6.0.4"
+  CYCLONEDX_PY_VERSION: "9.0.2"
+  MAVEN_ARGS: "-B -ntp"
+
+jobs:
+  validate:
+    name: validate (gitleaks, citations, exceptions, actionlint, enforcer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (checksum-verified)
+        run: |
+          curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks && sudo install gitleaks /usr/local/bin/ && rm gitleaks gitleaks.tgz
+
+      - name: gitleaks (whole history)
+        run: gitleaks git . --config .gitleaks.toml --redact --no-banner
+
+      - name: Spec citations (every commit has an Implements line)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            scripts/check-citations.sh "$PR_BASE" "$PR_HEAD"
+          else
+            scripts/check-citations.sh "$PUSH_BEFORE" "$PUSH_AFTER"
+          fi
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+
+      - name: Security exceptions register
+        run: uv run --no-project --with "pyyaml==${PYYAML_VERSION}" python scripts/check-security-exceptions.py validate
+
+      - name: actionlint (checksum-verified)
+        run: |
+          curl -sSfL -o actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tgz" | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint && ./actionlint -color && rm actionlint actionlint.tgz
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Maven Enforcer (versions, banned dependencies) and its rule fixtures
+        run: |
+          ./mvnw validate
+          scripts/test-enforcer-rules.sh
+
+  build:
+    name: build (compile, unit tests, ArchUnit, Python checks)
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Compile, unit tests and architecture rules (BC-FIPS approved-only)
+        run: ./mvnw install -DskipITs
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          cache-dependency-glob: agents/uv.lock
+      - name: Python agents (Ruff, Bandit, pytest)
+        working-directory: agents
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run bandit -q -c pyproject.toml -r packages apps
+          uv run pytest -q
+      - name: Upload unit test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-reports
+          path: "**/target/surefire-reports/"
+          retention-days: 14
+
+  integration:
+    name: integration (MySQL 8.4, Keycloak 26, Kafka; cross-tenant; log scan)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Integration tests with Testcontainers (pinned images; Keycloak non-FIPS, ADR-0001, G21)
+        run: ./mvnw verify
+      - name: Scan test output for tokens and secrets
+        if: always()
+        run: scripts/scan-test-logs.sh
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+          retention-days: 14
+
+  sast:
+    name: sast (Semgrep, SpotBugs + FindSecBugs)
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep (pinned image, no metrics)
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src:ro" -w /src "${SEMGREP_IMAGE}" \
+            semgrep scan --config p/java --config p/python --config p/github-actions \
+            --metrics=off --severity ERROR --error --exclude target --exclude '*.pdf'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: SpotBugs with FindSecBugs (High fails unless excepted in security/exceptions.yaml)
+        run: ./mvnw -DskipTests install com.github.spotbugs:spotbugs-maven-plugin:check
+
+  sca-sbom:
+    name: sca-sbom (CycloneDX, Grype, Dependency-Check, pip-audit)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          cache-dependency-glob: agents/uv.lock
+      - name: Maven SBOMs (CycloneDX)
+        run: ./mvnw -DskipTests install org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom -Dcyclonedx.skipNotDeployed=false -Dcyclonedx.outputFormat=json
+      - name: Python SBOM (cyclonedx-py) and pip-audit
+        working-directory: agents
+        run: |
+          uv export --frozen --no-emit-workspace --no-hashes --format requirements-txt > ../target-python-requirements.txt
+          uvx --from "cyclonedx-bom==${CYCLONEDX_PY_VERSION}" cyclonedx-py requirements ../target-python-requirements.txt \
+            --output-format JSON --output-file ../agents-bom.json
+          uv sync --locked
+          uv run pip-audit --strict -r ../target-python-requirements.txt
+      - name: Grype ignore rules from security/exceptions.yaml
+        run: uv run --no-project --with "pyyaml==${PYYAML_VERSION}" python scripts/check-security-exceptions.py grype-config .grype.yaml
+      - name: Grype (Maven SBOM)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: target/bom.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - name: Grype (Python SBOM)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: agents-bom.json
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - name: OWASP Dependency-Check (needs the NVD_API_KEY repository secret)
+        if: env.NVD_API_KEY != ''
+        run: ./mvnw -DskipTests org.owasp:dependency-check-maven:aggregate
+      - name: Dependency-Check skipped
+        if: env.NVD_API_KEY == ''
+        run: echo "::warning::OWASP Dependency-Check did not run because the NVD_API_KEY secret is not set (fork pull requests never get it). Grype still gated this build."
+      - name: Archive SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sboms
+          path: |
+            target/bom.json
+            **/target/bom.json
+            agents-bom.json
+          retention-days: 90
+
+  package:
+    name: package (Jib image, Trivy, GHCR, Cosign keyless, attestations)
+    needs: [integration, sast, sca-sbom]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      SERVICE: rollingstone-inventory-service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Image name
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "name=ghcr.io/${OWNER,,}/${SERVICE}" >> "$GITHUB_OUTPUT"
+      - name: Build the image as a tarball (scanned before anything is pushed)
+        run: |
+          ./mvnw -DskipTests install -pl "services/${SERVICE}" -am
+          ./mvnw -pl "services/${SERVICE}" jib:buildTar -Djib.from.platforms=linux/amd64 -Djib.outputPaths.tar=target/image.tar
+      - name: Trivy image scan (critical and high with a fix fail the job)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: services/rollingstone-inventory-service/target/image.tar
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the multi-arch image
+        id: push
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          ./mvnw -pl "services/${SERVICE}" jib:build -Djib.to.image="${IMAGE}:${GITHUB_SHA}"
+          echo "digest=$(cat "services/${SERVICE}/target/jib-image.digest")" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Cosign keyless signature (GitHub OIDC) and verification
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@${GITHUB_REF}"
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: SBOM for the service
+        run: ./mvnw -DskipTests -pl "services/${SERVICE}" org.cyclonedx:cyclonedx-maven-plugin:makeBom
+      - name: SBOM attestation
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: services/rollingstone-inventory-service/target/bom.json
+          push-to-registry: true

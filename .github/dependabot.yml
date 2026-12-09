@@ -1,0 +1,20 @@
+# Dependabot proposes updates to SHA-pinned actions, Maven dependencies and the Python lockfile.
+# Implements: FEDRAMP §13 "Source and build", §14 "Remediation"; docs/plan/PHASE-2-FOUNDATION.md §4.2
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+  - package-ecosystem: uv
+    directory: /agents
+    schedule:
+      interval: weekly
