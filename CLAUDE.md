@@ -3,6 +3,30 @@
 Rollingstone is a multi-tenant, FedRAMP-ready (Moderate-equivalent target) supply-chain SaaS platform
 centred on warehouse management for multi-warehouse, omnichannel fulfillment with industrial automation.
 
+## POC scope (ADR-0001)
+- Rollingstone is an **advanced demonstration of FedRAMP-grade SaaS engineering, not an ATO submission**.
+  Never present its output as an SSP, an authorization package or authorization evidence.
+- **Synthetic data only**: no real customer, agency, CUI or personal data.
+- **Build and demonstrate every technical control for real, with tests**:
+  - tenant isolation
+  - Keycloak realm-per-tenant
+  - `private_key_jwt`
+  - DPoP
+  - audit
+  - BC-FIPS approved-only mode
+  - supply-chain scanning
+  - agent authorization
+- **Never block on**:
+  - AWS GovCloud
+  - a self-managed GitLab
+  - CA-3 agreements
+  - assessor (3PAO) confirmations
+  - FIPS-mode Keycloak (G21)
+
+  Document each of these where it applies as **"Production: …"**, saying what would change.
+- **The specs and DEV entries still describe the production target.** ADR-0001 decides only what the POC defers.
+  The rules below marked **POC** or **Production** follow it.
+
 ## Platform
 - **Spring Boot microservices**: one owning service per bounded context, as listed in `docs/specs/SERVICE_MAP.md`
   (cite as **MAP <service>**; DEV-08). Check the map before creating a service or a table.
@@ -30,18 +54,30 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - **AI employees**: autonomous agents doing warehouse work as non-human principals, through the same
   APIs, policies and audit trail as humans. Neither spec defines them yet (G1), so raise a spec gap
   before building new AI-employee capability.
-- **AI model provider (DEV-11)**: in the federal environment, chatbots and AI employees use **Anthropic Claude
-  on Amazon Bedrock in AWS GovCloud (US)** only. Rules:
-  - Calls take a private path (no public internet). Use FIPS endpoints where offered.
-  - Each workload has its own IAM role, limited to the approved model ARNs. No static AWS keys.
-  - Pin model IDs to what Bedrock lists in GovCloud.
-  - The agent loop and tools run inside the boundary in Rollingstone code. Managed Agents is not used.
-  - Every model call is audited with model, tool and action.
-  - The commercial deployment never uses the federal AWS account.
+- **AI model provider (ADR-0001, DEV-11)**:
+  - **All model calls go through the `rollingstone_model` provider interface.** Agent and chatbot code never imports
+    a vendor SDK directly.
+  - The provider is selected by `ROLLINGSTONE_MODEL_PROVIDER`:
+    - `anthropic`: the Anthropic API through the official `anthropic` SDK. This is the **POC** default.
+    - `bedrock-govcloud`: a **stub** that fails clearly.
+    - `fake`: deterministic responses, used by all tests. **CI makes no live model calls.**
+  - **No silent fallback.** An unknown or misconfigured provider fails at startup, and `bedrock-govcloud` never
+    falls back to `anthropic`.
+  - Pin the model ID in configuration. Use only capabilities both providers offer; anything provider-specific needs an ADR.
+  - The agent loop and tools run in Rollingstone code. Managed Agents is not used.
+  - Every model call is audited with provider, model, tool and action.
+  - The Anthropic API key comes from the environment or a git-ignored secret file, never from source.
+    The stack runs without it.
+  - **Production (DEV-11)**: the federal environment uses only `bedrock-govcloud`, meaning Anthropic Claude on Amazon
+    Bedrock in AWS GovCloud (US). It runs over a private path with FIPS endpoints where offered, one IAM role per
+    workload limited to the approved model ARNs, no static AWS keys, and model IDs pinned to what Bedrock lists in
+    GovCloud. The commercial deployment never uses the federal AWS account.
 
 ## Source of truth
 - `docs/specs/*.md` are authoritative: `WMS_SaaS_Architecture_and_Design.md` (cite as **WMS §NN**)
   and `FedRAMP_Supply_Chain_SaaS_Architecture.md` (cite as **FEDRAMP §N**). The PDFs are archive copies.
+- `docs/adr/ADR-NNNN-*.md` (cite as **ADR-NNNN**) record decisions made inside the specs and DEV entries.
+  ADR-0001 sets the POC scope.
 - `docs/specs/DEVIATIONS.md` (cite as **DEV-NN**) records Rollingstone deviations and binding decisions.
   Where it conflicts with spec text, **DEVIATIONS.md wins**. Cite the DEV ID together with the spec section,
   e.g. `Implements: WMS §14 "Isolation"; DEV-02`.
@@ -64,10 +100,14 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - **External connections** are limited to customer/agency systems (including suppliers connected on the customer's
   behalf) and carriers.
   - Each connection is a documented CA-3 interconnection entering through `rollingstone-api-gateway`.
+    **POC**: connections are simulated with test doubles, and each has a draft CA-3 record.
+    **Production**: signed CA-3 agreements are required before a connection is enabled.
   - No third-party VANs: EDI is translated in `rollingstone-integration-service`.
 - **No outbound third-party calls.** Never add an outbound call to a third-party service (email/SMS, LLM API,
   analytics SaaS, webhooks) unless it is a documented interconnection or a leveraged FedRAMP-authorized service.
   Otherwise stop and ask. Still open: edge/OT (G3).
+  - **POC exception (ADR-0001)**: the Anthropic API, called only from chatbot and agent workloads, only through
+    `rollingstone_model`, and only with synthetic data. **Production**: none; models are reached through Bedrock in GovCloud.
 - **Ingress paths (DEV-10)**: there are exactly three, all behind the same perimeter:
   1. `rollingstone-api-gateway` for REST, webhooks and AS2.
   2. The dedicated SFTP entry point: key authentication only, one tenant-scoped directory per connection.
@@ -125,6 +165,14 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - Kafka (transactional outbox, idempotent consumers, WMS §17), Redis (never the correctness mechanism,
   WMS §06), Temporal (WMS §20).
 - Python Flask behind Gunicorn, never in debug mode (FEDRAMP §6).
+- **CI (ADR-0001)**: GitHub Actions on `github.com/binitdatta/rollingstone_secured_scm`.
+  - Least-privilege `permissions` on every workflow and job.
+  - Third-party actions pinned to a full commit SHA.
+  - No `pull_request_target` on untrusted code.
+  - Cosign keyless image signing.
+  - **Production**: a self-managed GitLab inside the boundary, with FIPS-enabled self-hosted runners and KMS-held signing keys.
+- **Local stack (ADR-0001)**: Docker Compose (MySQL 8.4, Keycloak 26 with imported realms), runnable by anyone after a
+  clone. Tests use Testcontainers with the same digest-pinned images.
 - **Brand: "Rollingstone" everywhere.** UI text and docs use `Rollingstone`. Identifiers use `rollingstone`:
   Java `com.rollingstone.*`, Maven `rollingstone-*-starter`, Python `rollingstone_*`
   (FEDRAMP §6 `platform_*` becomes `rollingstone_*`), Keycloak realms/clients `rollingstone-*`,
@@ -135,7 +183,9 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   - Java uses the BC-FIPS 2.0.0 validated JCE provider (certificate #4743), on Java 21, which is listed in the certificate's
     tested configurations (DEV-01). Re-check the certificate before changing the BC-FIPS or Java version.
     Python, MySQL and Redis use a validated OpenSSL 3 FIPS provider.
-    Keycloak runs in FIPS mode (strict mode alone is not enough) on the JDK that Keycloak supports for FIPS.
+    **Production**: Keycloak runs in FIPS strict mode on Java 21, on FIPS-enabled hosts (G21).
+    **POC**: Keycloak runs in non-FIPS mode (ADR-0001), but realms keep strict-mode-compatible settings
+    (PBKDF2 with a minimum length of 14, RSA ≥ 2048, no `RSA1_5`). Never relax BC-FIPS approved-only mode in services.
   - No MD5/SHA-1 for security purposes and no bcrypt/scrypt/argon2. Use PBKDF2 for any password hashing (FEDRAMP §4).
   - Any new crypto use updates the cryptographic inventory (FEDRAMP §7 "Inventory", §21).
 - **Centralized audit logging** (FEDRAMP §10, WMS §15):
@@ -149,6 +199,8 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - **No secrets in code**:
   - No credentials, keys, tokens or passworded connection strings in source, config, tests, Dockerfiles,
     Helm values or notebooks. Use an external secret manager with workload identity (FEDRAMP §9).
+  - **POC**: local secrets and keys are generated by the bootstrap script into git-ignored files.
+    **Production**: a secret manager or KMS with workload identity.
   - Gitleaks runs in CI (FEDRAMP §13). Test fixtures use obviously fake, generated values.
 - **Least-privilege service accounts**: every service, chatbot and AI employee has its own Keycloak client,
   k8s service account and MySQL user, scoped to its own schema and audience.
