@@ -1,0 +1,10 @@
+rollingstone:
+  security:
+    service-name: rollingstone-test-service
+    audience: rollingstone-test-service
+management:
+  server:
+    port: 0
+spring:
+  main:
+    banner-mode: off

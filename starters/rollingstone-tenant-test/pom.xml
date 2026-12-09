@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-tenant-test: the cross-tenant test kit (test scope only for consumers).
+  Implements: docs/plan/PHASE-2-FOUNDATION.md §2.3, §1 "ArchUnit rules"; DEV-02 control 5; FEDRAMP §5 "Enforcement",
+  §8 "Higher risk", §14 "Assessment", §19 "Operational evidence"; ADR-0001 §6
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../platform/rollingstone-parent/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>rollingstone-tenant-test</artifactId>
+  <name>Rollingstone cross-tenant test kit</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-security-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-kafka</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5</artifactId>
+    </dependency>
+  </dependencies>
+</project>

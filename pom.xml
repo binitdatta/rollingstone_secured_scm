@@ -18,6 +18,10 @@
   <modules>
     <module>platform/rollingstone-bom</module>
     <module>platform/rollingstone-parent</module>
+    <module>starters/rollingstone-security-starter</module>
+    <module>starters/rollingstone-tenant-starter</module>
+    <module>starters/rollingstone-tenant-test</module>
+    <module>starters/rollingstone-audit-starter</module>
   </modules>
 
   <build>

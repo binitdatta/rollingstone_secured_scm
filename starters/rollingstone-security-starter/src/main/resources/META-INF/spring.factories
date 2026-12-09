@@ -1,0 +1,3 @@
+# Implements: DEV-01; FEDRAMP §5, §7
+org.springframework.boot.SpringApplicationRunListener=com.rollingstone.security.fips.FipsRunListener
+org.springframework.boot.EnvironmentPostProcessor=com.rollingstone.security.web.RollingstoneSecurityDefaults

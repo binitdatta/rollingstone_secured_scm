@@ -1,0 +1,307 @@
+package com.rollingstone.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import java.util.Properties;
+import java.util.UUID;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalManagementPort;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import com.rollingstone.audit.fixture.AuditFixtureApplication;
+import com.rollingstone.audit.fixture.SwitchablePublisher;
+import com.rollingstone.audit.relay.AuditOutboxRelay;
+import com.rollingstone.audit.relay.KafkaAuditEventPublisher;
+import com.rollingstone.test.containers.RollingstoneKafka;
+import com.rollingstone.test.containers.RollingstoneMySql;
+import com.rollingstone.test.logscan.LogLeakCheckExtension;
+import com.rollingstone.test.tokens.TestIssuer;
+
+/**
+ * Phase 2 AC7 at the starter level, against MySQL 8.4 (TLS) and Kafka: audit in the same transaction, 401/403
+ * auditing, relay to {@code rollingstone.audit.v1}, failure alerting (health DOWN and
+ * {@code rollingstone_audit_relay_failures_total}) and no tokens or secrets in log output.
+ */
+@SpringBootTest(classes = { AuditFixtureApplication.class, AuditIT.Publisher.class },
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ExtendWith(LogLeakCheckExtension.class)
+class AuditIT {
+
+    static final String SCHEMA = "rollingstone_audit_fixture";
+    static final String AUDIENCE = "rollingstone-audit-fixture";
+    static final TestIssuer TENANT_A = new TestIssuer("tenant-a");
+    static final JsonMapper JSON = new JsonMapper();
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) throws Exception {
+        RollingstoneMySql.Credentials owner = RollingstoneMySql.provisionSchemaOwner(SCHEMA, "rs_audit_fixture");
+        String ddl = new String(AuditIT.class.getResourceAsStream("/com/rollingstone/audit/db/audit_outbox.sql")
+                .readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?m)^--.*$", "");
+        RollingstoneMySql.executeAsRoot("USE " + SCHEMA, "DROP TABLE IF EXISTS audit_outbox",
+                "DROP TABLE IF EXISTS counter_event", ddl,
+                "CREATE TABLE counter_event (id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(64) NOT NULL,"
+                        + " name VARCHAR(64) NOT NULL)");
+        registry.add("spring.datasource.url", () -> RollingstoneMySql.jdbcUrl(SCHEMA));
+        registry.add("spring.datasource.username", owner::username);
+        registry.add("spring.datasource.password", owner::password);
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "none");
+        registry.add("spring.kafka.bootstrap-servers", RollingstoneKafka::bootstrapServers);
+        registry.add("rollingstone.security.service-name", () -> AUDIENCE);
+        registry.add("rollingstone.security.audience", () -> AUDIENCE);
+        registry.add("rollingstone.security.trusted-issuers[0].tenant-key", TENANT_A::tenantKey);
+        registry.add("rollingstone.security.trusted-issuers[0].issuer-uri", TENANT_A::issuer);
+        registry.add("rollingstone.audit.relay-enabled", () -> "false");
+        registry.add("rollingstone.audit.write-failure-window", () -> "2s");
+        registry.add("management.server.port", () -> "0");
+    }
+
+    @TestConfiguration
+    static class Publisher {
+
+        @Bean
+        SwitchablePublisher switchablePublisher(KafkaProperties kafka) {
+            return new SwitchablePublisher(new KafkaAuditEventPublisher(kafka.buildProducerProperties(), Duration.ofSeconds(10)));
+        }
+    }
+
+    @AfterAll
+    static void stopIssuer() {
+        TENANT_A.close();
+    }
+
+    @LocalServerPort
+    int port;
+
+    @LocalManagementPort
+    int managementPort;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    AuditOutboxRelay relay;
+
+    @Autowired
+    SwitchablePublisher publisher;
+
+    final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeEach
+    void clean() {
+        publisher.setFailing(false);
+        RollingstoneMySql.executeAsRoot("DELETE FROM " + SCHEMA + ".audit_outbox", "DELETE FROM " + SCHEMA + ".counter_event");
+    }
+
+    @Test
+    void stateChangeAndItsAuditEventCommitTogetherWithEveryRequiredField() throws Exception {
+        String correlationId = "cid-" + UUID.randomUUID();
+        HttpResponse<String> response = post("/v1/fixture/counters/alpha", token("inventory.receive"), correlationId);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(counterRows("alpha")).isEqualTo(1);
+
+        JsonNode event = singleEvent("domain-action", "SUCCESS");
+        for (String field : List.of("eventId", "timestamp", "tenant", "subject", "client", "actorType", "service",
+                "eventType", "action", "resource", "authorizationDecision", "policyVersion", "outcome", "sourceIp",
+                "correlationId", "authMethod")) {
+            assertThat(event.hasNonNull(field)).as(field).isTrue();
+        }
+        assertThat(event.get("tenant").asString()).isEqualTo("tenant-a");
+        assertThat(event.get("action").asString()).isEqualTo("fixture.increment");
+        assertThat(event.get("resource").asString()).isEqualTo("counter/alpha");
+        assertThat(event.get("actorType").asString()).isEqualTo("SERVICE");
+        assertThat(event.get("correlationId").asString()).isEqualTo(correlationId);
+        assertThat(event.get("authMethod").asString()).startsWith("jwt-bearer");
+        assertThat(event.toString()).doesNotContain("eyJ");
+        assertThat(jdbc.sql("SELECT tenant_id FROM audit_outbox WHERE event_type = 'domain-action'")
+                .query(String.class).single()).isEqualTo("tenant-a");
+        assertThat(singleEvent("authentication", "SUCCESS").get("tenant").asString()).isEqualTo("tenant-a");
+    }
+
+    @Test
+    void failedOperationRollsBackAndIsAuditedAsFailure() throws Exception {
+        HttpResponse<String> response = post("/v1/fixture/counters/beta?fail=true", token("inventory.receive"), null);
+        assertThat(response.statusCode()).isEqualTo(500);
+        assertThat(response.body()).doesNotContain("fixture failure");
+        assertThat(counterRows("beta")).isZero();
+        assertThat(singleEvent("domain-action", "FAILURE").get("reason").asString()).isEqualTo("IllegalStateException");
+        assertThat(events("domain-action", "SUCCESS")).isEmpty();
+    }
+
+    @Test
+    void whenTheAuditWriteFailsTheChangeRollsBackAndAnAlertIsRaised() throws Exception {
+        double failuresBefore = metric("rollingstone_audit_write_failures_total");
+        RollingstoneMySql.executeAsRoot("RENAME TABLE " + SCHEMA + ".audit_outbox TO " + SCHEMA + ".audit_outbox_moved");
+        try {
+            HttpResponse<String> response = post("/v1/fixture/counters/gamma", token("inventory.receive"), null);
+            assertThat(response.statusCode()).isEqualTo(500);
+            assertThat(counterRows("gamma")).isZero();
+            assertThat(metric("rollingstone_audit_write_failures_total")).isGreaterThan(failuresBefore);
+            assertThat(health()).isEqualTo(503);
+        }
+        finally {
+            RollingstoneMySql.executeAsRoot("RENAME TABLE " + SCHEMA + ".audit_outbox_moved TO " + SCHEMA + ".audit_outbox");
+        }
+    }
+
+    @Test
+    void unauthenticatedRequestsAreAuditedWithoutATenant() throws Exception {
+        assertThat(post("/v1/fixture/counters/delta", "Bearer not-a-token", null).statusCode()).isEqualTo(401);
+        assertThat(post("/v1/fixture/counters/delta", null, null).statusCode()).isEqualTo(401);
+        List<JsonNode> failures = events("authentication", "FAILURE");
+        assertThat(failures).hasSizeGreaterThanOrEqualTo(1);
+        assertThat(failures).allSatisfy(event -> {
+            assertThat(event.get("tenant").isNull()).isTrue();
+            assertThat(event.get("resource").asString()).isEqualTo("POST /v1/fixture/counters/delta");
+        });
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_outbox WHERE tenant_id IS NULL").query(Long.class).single())
+                .isEqualTo(failures.size());
+    }
+
+    @Test
+    void accessDenialsAreAuditedForTheCallersTenant() throws Exception {
+        assertThat(post("/v1/fixture/counters/epsilon", token("inventory.read"), null).statusCode()).isEqualTo(403);
+        JsonNode denied = singleEvent("authorization", "DENIED");
+        assertThat(denied.get("tenant").asString()).isEqualTo("tenant-a");
+        assertThat(denied.get("authorizationDecision").asString()).isEqualTo("DENY");
+        assertThat(counterRows("epsilon")).isZero();
+    }
+
+    @Test
+    void relayPublishesEveryPendingEventToTheAuditTopic() throws Exception {
+        post("/v1/fixture/counters/zeta", token("inventory.receive"), null);
+        post("/v1/fixture/counters/zeta", null, null);
+        List<String> ids = jdbc.sql("SELECT event_id FROM audit_outbox").query(String.class).list();
+        assertThat(ids).hasSizeGreaterThanOrEqualTo(3);
+
+        assertThat(relay.relayOnce()).isEqualTo(ids.size());
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_outbox WHERE published_at IS NULL").query(Long.class).single()).isZero();
+        assertThat(consumeEventIds(ids.size())).containsAll(ids);
+    }
+
+    @Test
+    void relayFailureKeepsEventsTurnsHealthDownAndIncrementsTheMetric() throws Exception {
+        Thread.sleep(2_100); // let any earlier write-failure window lapse
+        post("/v1/fixture/counters/eta", token("inventory.receive"), null);
+        double before = metric("rollingstone_audit_relay_failures_total");
+        publisher.setFailing(true);
+
+        assertThat(relay.relayOnce()).isZero();
+        assertThat(metric("rollingstone_audit_relay_failures_total")).isEqualTo(before + 1);
+        assertThat(health()).isEqualTo(503);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_outbox WHERE published_at IS NULL").query(Long.class).single())
+                .isGreaterThanOrEqualTo(2);
+
+        publisher.setFailing(false);
+        assertThat(relay.relayOnce()).isGreaterThanOrEqualTo(2);
+        assertThat(health()).isEqualTo(200);
+    }
+
+    @Test
+    void credentialsLoggedByMistakeAreRedactedBeforeReachingTheConsole() {
+        // If redaction failed, LogLeakCheckExtension would fail this class after all tests.
+        String leaked = token("inventory.read");
+        LoggerFactory.getLogger(AuditIT.class).warn("Simulated careless log line: Authorization: Bearer {}", leaked);
+        LoggerFactory.getLogger(AuditIT.class).warn("Simulated careless log line with a raw token {}", leaked);
+    }
+
+    private String token(String scope) {
+        return "Bearer " + TENANT_A.token(AUDIENCE, scope, claims -> { });
+    }
+
+    private HttpResponse<String> post(String path, String authorization, String correlationId) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .POST(HttpRequest.BodyPublishers.noBody());
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        if (correlationId != null) {
+            request.header("X-Correlation-ID", correlationId);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private int health() throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/actuator/health")).build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode();
+    }
+
+    private double metric(String name) throws Exception {
+        String body = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + managementPort + "/actuator/prometheus"))
+                .build(), HttpResponse.BodyHandlers.ofString()).body();
+        return body.lines().filter(line -> line.startsWith(name + " ") || line.startsWith(name + "{"))
+                .mapToDouble(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1))).sum();
+    }
+
+    private long counterRows(String name) {
+        return jdbc.sql("SELECT COUNT(*) FROM counter_event WHERE name = :name").param("name", name).query(Long.class).single();
+    }
+
+    private List<JsonNode> events(String type, String outcome) {
+        return jdbc.sql("SELECT payload FROM audit_outbox WHERE event_type = :type ORDER BY id").param("type", type)
+                .query(String.class).list().stream().map(JSON::readTree)
+                .filter(event -> outcome.equals(event.get("outcome").asString())).toList();
+    }
+
+    private JsonNode singleEvent(String type, String outcome) {
+        List<JsonNode> events = events(type, outcome);
+        assertThat(events).as(type + "/" + outcome).hasSize(1);
+        return events.get(0);
+    }
+
+    private List<String> consumeEventIds(int expected) {
+        Properties properties = new Properties();
+        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, RollingstoneKafka.bootstrapServers());
+        properties.put(ConsumerConfig.GROUP_ID_CONFIG, "audit-it-" + UUID.randomUUID());
+        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        List<String> ids = new ArrayList<>();
+        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(properties)) {
+            consumer.subscribe(List.of(KafkaAuditEventPublisher.TOPIC));
+            long deadline = System.currentTimeMillis() + 30_000;
+            while (System.currentTimeMillis() < deadline) {
+                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
+                    ids.add(JSON.readTree(record.value()).get("eventId").asString());
+                }
+                if (ids.size() >= expected && ids.size() >= countPublished()) {
+                    break;
+                }
+            }
+        }
+        return ids;
+    }
+
+    private long countPublished() {
+        return jdbc.sql("SELECT COUNT(*) FROM audit_outbox WHERE published_at IS NOT NULL").query(Long.class).single();
+    }
+
+}

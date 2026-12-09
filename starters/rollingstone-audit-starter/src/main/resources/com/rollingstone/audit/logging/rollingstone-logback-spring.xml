@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Default Logback configuration for Rollingstone services: UTC timestamps, tenant and correlation ID from the MDC,
+  credentials masked in messages and stack traces. Operational logs only: audit events never travel this way.
+  Implements: FEDRAMP §10 "Protection"; WMS §14 "Isolation" (tenant on every log record); docs/plan/PHASE-2-FOUNDATION.md §2.4
+-->
+<configuration>
+  <conversionRule conversionWord="redactedMsg" class="com.rollingstone.audit.logging.RedactingMessageConverter"/>
+  <conversionRule conversionWord="redactedEx" class="com.rollingstone.audit.logging.RedactingThrowableConverter"/>
+  <property name="ROLLINGSTONE_PATTERN"
+            value="%d{yyyy-MM-dd'T'HH:mm:ss.SSS'Z',UTC} %5p [%t] %logger{39} tenant=%X{tenant:-none} cid=%X{correlationId:-none} : %redactedMsg%n%redactedEx"/>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>${ROLLINGSTONE_PATTERN}</pattern>
+      <charset>UTF-8</charset>
+    </encoder>
+  </appender>
+  <logger name="org.apache.kafka" level="WARN"/>
+  <logger name="org.testcontainers" level="INFO"/>
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</configuration>

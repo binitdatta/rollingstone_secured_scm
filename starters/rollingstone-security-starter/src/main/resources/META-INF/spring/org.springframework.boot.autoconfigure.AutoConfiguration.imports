@@ -1,0 +1,2 @@
+com.rollingstone.security.config.RollingstoneSecurityAutoConfiguration
+com.rollingstone.security.client.PrivateKeyJwtClientAutoConfiguration
