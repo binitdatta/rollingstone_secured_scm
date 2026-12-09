@@ -1,0 +1,10 @@
+.DS_Store
+.claude/settings.local.json
+.env
+*.pem
+*.key
+*.p12
+*.jks
+target/
+__pycache__/
+.venv/
