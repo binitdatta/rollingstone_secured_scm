@@ -4,12 +4,26 @@ Rollingstone is a multi-tenant, FedRAMP-ready (Moderate-equivalent target) suppl
 centred on warehouse management for multi-warehouse, omnichannel fulfillment with industrial automation.
 
 ## Platform
-- **Spring Boot microservices**
-  - **Wave planning**: WMS §07 (order intake, waveless), §08 (planning steps 01–15, templates)
-  - **Execution**: WMS §09 (release, state model, compensation), §10 (tasks/picking), §11 (pack/ship/returns), §12 (MHE)
-  - **Monitoring**: WMS §23 (control tower, KPIs), §21 (observability). Scope still open: see gap G4.
-  - Inventory (§06), inbound (§05) and master data (§04) have no owning service yet (G5). Never write
-    another domain's tables. Cross-domain reads use events or projections (WMS §03, §18).
+- **Spring Boot microservices**: one owning service per bounded context, as listed in `docs/specs/SERVICE_MAP.md`
+  (cite as **MAP <service>**; DEV-08). Check the map before creating a service or a table.
+  - **Wave planning**: `rollingstone-wave-planning-service`. It covers WMS §07 waveless, §08, and §09 (whole Wave state
+    model and failure states, the release saga in Temporal, compensation).
+  - **Execution**: `rollingstone-execution-service`. It covers WMS §10 tasks/picking, §09 19–24, and §13 server-side
+    validation. Pack/ship, equipment and edge are separate services (MAP rows 15, 19, 20).
+  - **Monitoring** is three separate concerns, all kept apart:
+    1. The business control tower, `rollingstone-control-tower-service` (WMS §23). It works from projections
+       only and never reads transactional databases.
+    2. Technical observability: the platform OpenTelemetry/Prometheus/Grafana stack, fed by
+       `rollingstone-observability-starter` (WMS §20, §21).
+    3. Security operations: `rollingstone-audit-service`, `rollingstone-compliance-service` and the SIEM/SOC
+       (FEDRAMP §10, §16, §19). Audit events never travel through the operational log pipeline.
+  - **Single writers**:
+    - `rollingstone-inventory-service` alone writes balances, the ledger and reservations.
+    - Wave planning alone writes Waves. Execution alone writes Tasks. `rollingstone-order-service` alone writes Orders.
+  - **Data ownership**: never write another service's schema. Cross-context writes go through the owner's API
+    (with idempotency key and If-Match). Reads use events or projections the consumer owns (WMS §03, §18).
+  - **Spec status**: services marked "Spec (thin)" or "Proposed — not in spec" in the map have a reserved boundary
+    only. Raise a spec gap (G19) before building their behavior.
 - **Python Flask agentic chatbots**: conversational assistants with authorized read/diagnostic tools.
   Proposed actions go through deterministic validation and approval (WMS §23 "AI assistant"; FEDRAMP §6, §18).
   Flask never writes business state directly. It calls the Spring APIs.
@@ -28,6 +42,24 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - If no section covers a change, or the sections conflict, stop and ask. Never resolve it by assumption.
   Known conflicts and gaps are in `docs/analysis/spec-gap-analysis.md` (IDs C*, G*). Reference the ID.
 - Specs change only through an explicit edit to `docs/specs/*.md` with a revision note.
+
+## Boundary (DEV-07)
+- The FedRAMP boundary holds the **complete** SaaS: every service in the map, the federal Keycloak, the audit
+  pipeline, the chatbots and the AI employees.
+- **Federal environment:**
+  - US authorized regions only, with failover inside the same authorization.
+  - Dedicated accounts, clusters, Keycloak, MySQL, Kafka, Redis, Temporal, keys, logs, backups, CI/CD and registries.
+- **Commercial deployment:**
+  - US, Europe and Asia, from the same codebase but deployed through its own pipeline.
+  - It shares **nothing** with the federal environment: no infrastructure, identity, data stores, keys, logs or backups.
+  - Configuration, code paths and data replication never reference the other environment.
+- **External connections** are limited to customer/agency systems (including suppliers connected on the customer's
+  behalf) and carriers.
+  - Each connection is a documented CA-3 interconnection entering through `rollingstone-api-gateway`.
+  - No third-party VANs: EDI is translated in `rollingstone-integration-service`.
+- **No outbound third-party calls.** Never add an outbound call to a third-party service (email/SMS, LLM API,
+  analytics SaaS, webhooks) unless it is a documented interconnection or a leveraged FedRAMP-authorized service.
+  Otherwise stop and ask. Still open: edge/OT (G3), SFTP/federation ingress (G20).
 
 ## Stack rules
 - **Versions (DEV-01)**:

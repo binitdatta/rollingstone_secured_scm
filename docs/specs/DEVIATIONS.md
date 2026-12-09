@@ -20,6 +20,8 @@ open and Rollingstone has fixed one (**Decision**).
 | DEV-04 | Decision | Machine-to-machine authentication | FEDRAMP §4, §12; WMS §15 | O2 | 2026-12-09 |
 | DEV-05 | Decision | RF devices offline: local queue, DPoP on reconnect | WMS §13, §21; FEDRAMP §4 | C4 | 2026-12-09 |
 | DEV-06 | Decision | Session limits and RF badge + PIN re-authentication | FEDRAMP §4; WMS §13 | C3 | 2026-12-09 |
+| DEV-07 | Deviation + Decision | Full-scope federal boundary; separate commercial deployment | WMS §01, §14 (deviation); FEDRAMP §2, §3, §12 (decision) | C6, C9 | 2026-12-09 |
+| DEV-08 | Decision | Service map, data ownership and the three monitoring concerns | WMS §02, §03, §18, §21, §23; FEDRAMP §10, §16, §19 | G4, G5 | 2026-12-09 |
 
 ---
 
@@ -126,6 +128,82 @@ open and Rollingstone has fixed one (**Decision**).
   - With a non-cryptographic badge, RF fast re-authentication does not satisfy IA-2 MFA for floor workers.
   - Whether a cryptographic badge + PIN, with or without the device certificate, satisfies IA-2 for non-privileged floor workers still **needs assessor confirmation**. C5 stays open, and G17 tracks the authenticator design.
 
+## DEV-07 Full-scope federal boundary; separate commercial deployment
+**Type:** Deviation (WMS §01 scope, WMS §14 Figure 14-1 topology) + Decision (FEDRAMP §3) · **Sections:** WMS §01, §14, §21; FEDRAMP §2, §3, §12, §15 · **Resolves:** C6, C9
+
+- **Spec says:**
+  - WMS §01 treats OMS and TMS as external systems.
+  - WMS §14 has one global control plane (tenant registry, identity configuration, billing) routing to US, Europe and Asia cells.
+  - FEDRAMP §2 and §11 cover orders, transportation and finance.
+  - FEDRAMP §3 recommends a separate federal environment.
+
+### Inside the FedRAMP authorization boundary
+The boundary contains **the complete Rollingstone SaaS**:
+- **Business services:** wave planning, execution, inventory/reservation, inbound/receiving, outbound/shipping, order management, transportation, finance/billing, master data.
+- **Monitoring:** all three concerns in DEV-08.
+- **Identity and audit:** the federal Keycloak deployment (DEV-03) and the audit pipeline.
+- **AI:** the Python Flask agentic chatbots and AI employees.
+
+Every deployable is listed in `docs/specs/SERVICE_MAP.md`. That list is the basis of the CM-8 component inventory (FEDRAMP §3).
+
+### Federal environment
+- **Region:** US authorized region(s) only. The failover/recovery region lies inside the same authorization (WMS §14 "Failover", §21 "Regional outage"; FEDRAMP §15).
+- **Dedicated resources** (FEDRAMP §3 "Segregation"):
+  - cloud accounts/projects, clusters, Keycloak (DEV-03)
+  - MySQL, Kafka, Redis, Temporal, object storage
+  - KMS keys, logs, backups
+  - CI/CD pipeline and artifact registries
+- **Control plane:** its own tenant registry, billing and control plane. This replaces the single global control plane of WMS §14.
+- **Tenants:** federal tenants run only here. This environment provides the WMS §14 "Regulated tier" guarantees.
+
+### Commercial deployment
+- **Regions:** US, Europe and Asia.
+- **Code and pipeline:** built from the **same codebase**, but deployed through its own pipeline.
+- **No sharing with the federal environment:** no shared infrastructure, identity (Keycloak, realms, clients), data stores, keys, logs, backups or registries.
+- **No cross-references:** no configuration in either environment references the other.
+- **Tenants:** commercial tenants never run in the federal environment, and data is never replicated between the two.
+
+### External connections
+External connections are limited to two kinds:
+1. **Customer/agency systems:** ERP, customer OMS/TMS, agency identity providers, and suppliers/trading partners connected **on the customer's behalf**.
+2. **Carriers.**
+
+Rules for every connection:
+- It is documented as a **CA-3 interconnection**, covering the parties, data, direction, protocol, authentication and owner.
+- It enters through the **hardened API gateway** (`rollingstone-api-gateway`) behind the FEDRAMP §2 "Perimeter": DDoS protection, WAF, TLS and rate limiting.
+- Machine authentication follows DEV-04. Partner protocols follow FEDRAMP §12 "Partners".
+
+Further rules:
+- **No third-party VANs.** EDI (850/856/861) is translated inside the boundary by `rollingstone-integration-service`.
+- **Leveraged FedRAMP-authorized services**, such as CSP infrastructure, KMS, and where chosen a SIEM or model provider, are recorded in the SSP as leveraged/inherited services, not as interconnections.
+- **No other outbound third-party calls**, including email/SMS providers, external LLM APIs, analytics SaaS and public webhooks to non-customers. Such a dependency needs either a leveraged authorized service or an amendment to this entry. This constrains G2.
+
+### Still open
+- **G3:** where the boundary line falls at warehouse edge and OT sites (edge gateways, RF devices, PLCs).
+- **G20:** SFTP and agency identity federation are not HTTP API-gateway traffic, so their ingress path needs a decision.
+
+## DEV-08 Service map, data ownership and the three monitoring concerns
+**Type:** Decision · **Sections:** WMS §02, §03, §18, §21, §23; FEDRAMP §10, §16, §19 · **Resolves:** G4, G5
+
+- **Spec says:**
+  - WMS §03 names six domain groups, and WMS §02 says the boundaries are logical.
+  - The platform names three services (wave planning, execution, monitoring). That leaves inventory, inbound, master data and tenant management without an owner (G5), and "monitoring" undefined (G4).
+- **Rollingstone uses:**
+  - **`docs/specs/SERVICE_MAP.md`** is authoritative. Each bounded context has exactly one owning service with its own schema, MySQL user and Keycloak client, and only the owner writes its data.
+  - **Single writers:**
+    - `rollingstone-inventory-service`: balances, ledger and reservations.
+    - `rollingstone-wave-planning-service`: the whole Wave state model and the release saga.
+    - `rollingstone-execution-service`: Tasks.
+    - `rollingstone-order-service`: Orders.
+  - **"Wave planning"** is `rollingstone-wave-planning-service`, which covers WMS §07 "Waveless execution", §08 and §09. **"Execution"** is `rollingstone-execution-service`, which covers WMS §10, §09 19–24 and §13 server-side validation.
+  - **"Monitoring" is three separate concerns:**
+    1. **Business control tower:** `rollingstone-control-tower-service` (WMS §23).
+    2. **Technical observability:** a platform stack fed by `rollingstone-observability-starter` (WMS §20, §21).
+    3. **Security operations:** `rollingstone-audit-service`, `rollingstone-compliance-service` and the SIEM/SOC (FEDRAMP §10, §16, §19).
+- **Conditions:**
+  - Contexts marked **"Spec (thin)"** or **"Proposed — not in spec"** in the map have a reserved service boundary only. Their behavior is not built until a spec section is approved (G19). The same rule already applies to AI employees (G1).
+  - New contexts, or changes of ownership, need an edit to SERVICE_MAP.md and an entry in its revision log.
+
 ---
 
 ## Revision log
@@ -134,3 +212,4 @@ open and Rollingstone has fixed one (**Decision**).
 |---|---|
 | 2026-12-09 | Created. Added DEV-01 to DEV-06. Both "Verify" facts are confirmed: MySQL 8.0 end of life in April 2026, and Spring Boot 3.5 OSS support ended on June 30, 2026. |
 | 2026-12-09 | DEV-01: Java 25 made conditional on BC-FIPS CMVP certificate #4743; fallback is the newest Java LTS listed on the certificate (G18 open). DEV-06: added the MFA constraint (only PIV/PIV-I or FIDO2 badges count as a factor; C5 open). The WMS spec text in §02 and §20 now shows the DEV-01 versions (WMS revision note R2). |
+| 2026-12-09 | Added DEV-07 (full-scope federal boundary; separate commercial US/Europe/Asia deployment; suppliers connect on the customer's behalf; no VANs) and DEV-08 (service map in `SERVICE_MAP.md`; three monitoring concerns). |
