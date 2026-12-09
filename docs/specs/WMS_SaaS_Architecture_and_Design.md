@@ -21,15 +21,25 @@ This document defines a conceptual and logical architecture. It is not a certifi
 
 ### Revision note
 
-Rollingstone decision (2026-12-09): the transactional database is **MySQL 8**, replacing PostgreSQL. The following source text was changed; nothing else differs from the PDF.
+Only the text in the table below differs from the PDF; everything else is the PDF text.
 
-| Location | Original text (PDF) | Text in this document |
-|---|---|---|
-| §02 diagram, layer "Data and integration" | PostgreSQL \| Kafka \| Redis \| workflow orchestration | MySQL 8 \| Kafka \| Redis \| workflow orchestration |
-| §02 table, row "Data plane" | Transactional PostgreSQL, Kafka events, Redis cache, object storage and analytical projections. | Transactional MySQL 8, Kafka events, Redis cache, object storage and analytical projections. |
-| §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
+| Rev. | Date | Change | Basis |
+|---|---|---|---|
+| R1 | 2026-12-09 | The transactional database is MySQL instead of PostgreSQL. | Rollingstone decision; C1 |
+| R2 | 2026-12-09 | Version pins: MySQL 8.4 LTS, Java 25 LTS (conditional), Spring Boot 4.1.x / Spring Framework 7, Keycloak 26.x, Spring Security 7. MySQL has no row-level security, so tenant isolation in §02, §18 and §20 is enforced in the application, as `docs/specs/DEVIATIONS.md` DEV-02 requires. | DEV-01, DEV-02 |
 
-Consequences of this change are tracked in `docs/analysis/spec-gap-analysis.md` (C1).
+| Location | Original text (PDF) | Text in this document | Rev. |
+|---|---|---|---|
+| §02 diagram, layer "Data and integration" (prose and Mermaid) | PostgreSQL \| Kafka \| Redis \| workflow orchestration | MySQL 8.4 LTS \| Kafka \| Redis \| workflow orchestration | R1, R2 |
+| §02 table, row "Data plane" | Transactional PostgreSQL, Kafka events, Redis cache, object storage and analytical projections. | Transactional MySQL 8.4 LTS, Kafka events, Redis cache, object storage and analytical projections. | R1, R2 |
+| §20 table, row "Services" | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. | Java 25 LTS (conditional, see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway, Quarkus for selected adapters. | R2 |
+| §20 table, row "Security" | Keycloak, Spring Security, OPA or equivalent, cloud secret manager and workload identity. | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. | R2 |
+| §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | R1, R2 |
+
+- **Java 25 condition:** Java 25 holds only if the BC-FIPS CMVP certificate's tested configurations include it. Otherwise the newest Java LTS listed on that certificate applies (DEV-01, G18).
+- **Superseded text:** DEV-01 to DEV-06 in `docs/specs/DEVIATIONS.md` override any spec text they conflict with.
+- **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C11, G18).
+- **Quarkus:** the "Quarkus" text in §20 is unchanged; C7 tracks it.
 
 ### Table of contents
 
@@ -86,7 +96,7 @@ Use a global control plane and regional execution cells, with warehouse-local ed
 1. **Enterprise systems**: ERP | OMS | TMS | suppliers | carriers
 2. **Experience and access**: Angular portal | Android RF | control tower | API gateway | IAM
 3. **Regional WMS services**: Inbound | inventory | waves | allocation | tasks | outbound
-4. **Data and integration**: MySQL 8 | Kafka | Redis | workflow orchestration
+4. **Data and integration**: MySQL 8.4 LTS | Kafka | Redis | workflow orchestration
 5. **Warehouse edge**: Local queues | WES | WCS | device gateway
 6. **Physical execution**: PLC | conveyors | robots | scanners | printers
 
@@ -95,7 +105,7 @@ flowchart TD
     A["Enterprise systems<br/>ERP | OMS | TMS | suppliers | carriers"]
     B["Experience and access<br/>Angular portal | Android RF | control tower | API gateway | IAM"]
     C["Regional WMS services<br/>Inbound | inventory | waves | allocation | tasks | outbound"]
-    D["Data and integration<br/>MySQL 8 | Kafka | Redis | workflow orchestration"]
+    D["Data and integration<br/>MySQL 8.4 LTS | Kafka | Redis | workflow orchestration"]
     E["Warehouse edge<br/>Local queues | WES | WCS | device gateway"]
     F["Physical execution<br/>PLC | conveyors | robots | scanners | printers"]
     A --> B --> C --> D --> E --> F
@@ -105,7 +115,7 @@ flowchart TD
 |---|---|
 | Control plane | Tenant registry, subscriptions, identity configuration, feature flags, provisioning and region routing. |
 | Execution plane | Facility configuration, orders, inventory, wave orchestration, task execution and integrations. |
-| Data plane | Transactional MySQL 8, Kafka events, Redis cache, object storage and analytical projections. |
+| Data plane | Transactional MySQL 8.4 LTS, Kafka events, Redis cache, object storage and analytical projections. |
 | Edge plane | Durable local task cache, device adapters, equipment integration and bounded offline execution. |
 
 ## 03 Business domain decomposition
@@ -419,9 +429,9 @@ The reference stack favors Java-based enterprise services and Kubernetes, with G
 | Capability | Design specification |
 |---|---|
 | Experience | Angular/TypeScript; native Android/Kotlin; RF scanner SDKs. |
-| Services | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. |
-| Security | Keycloak, Spring Security, OPA or equivalent, cloud secret manager and workload identity. |
-| Data and workflow | MySQL 8, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
+| Services | Java 25 LTS (conditional, see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway, Quarkus for selected adapters. |
+| Security | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. |
+| Data and workflow | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
 | Cloud | GKE, regional managed database, object storage, load balancers, private networking and BigQuery analytics. |
 | Edge | Linux containers or K3s, durable local storage, MQTT and vendor WCS adapters. |
 | Delivery | Terraform, Argo CD, CI/CD, signed images, dependency scanning and staged rollout. |
