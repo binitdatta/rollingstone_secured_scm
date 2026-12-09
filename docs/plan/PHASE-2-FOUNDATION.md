@@ -25,7 +25,7 @@ Phase 2 builds the foundation every later service reuses, and proves it end to e
 | Area | Phase 2 (POC) | Production: what would change |
 |---|---|---|
 | Hosting | Developer machines and GitHub-hosted runners; no cloud deployment | Federal environment in AWS GovCloud (US) or another authorized US region, with dedicated infrastructure (DEV-07) |
-| CI/CD | GitHub Actions; GHCR; Cosign keyless signing (GitHub OIDC) | Self-managed GitLab in the boundary; FIPS-enabled RHEL runners; internal registry; KMS-held signing key |
+| CI/CD | GitHub Actions; GHCR; Cosign keyless signing (GitHub OIDC); 0 required approvals on `main` (single maintainer), all other branch rules on | Self-managed GitLab in the boundary; FIPS-enabled RHEL runners; internal registry; KMS-held signing key; two-person review |
 | Keycloak FIPS | Non-FIPS mode locally and in CI; realms keep strict-mode-compatible settings | FIPS strict mode, BCFKS keystores, FIPS-enabled hosts, once G21 is resolved |
 | Services' crypto | **BC-FIPS 2.0.0 approved-only mode (unchanged, enforced)** | Same, plus a 3PAO confirmation of operating-environment porting |
 | MySQL, Python TLS | Stock images | Validated OpenSSL 3 FIPS provider on FIPS-enabled hosts (FEDRAMP §7) |
@@ -446,10 +446,8 @@ The developer workflow is: `infra/local/bootstrap.sh` (once), `docker compose -f
 - no force pushes or deletions
 - (FEDRAMP §13 "Source and build")
 
-**Open point: required reviews.**
-- GitHub does not let an author approve their own pull request. With a single maintainer, a required approval would block every merge.
-- *Proposal:* require 0 approvals while the repository has one maintainer, and keep every other rule.
-- *Production:* two-person review on every change.
+- **0 required approving reviews** while the repository has a single maintainer. GitHub does not let an author approve their own pull request. This was decided 2026-12-09 (ADR-0001 §5).
+- *Production:* two-person review. Every change is approved by someone other than its author before merge (ADR-0001 §3).
 
 ---
 
@@ -524,3 +522,4 @@ Each criterion is an automated test in CI unless marked *(review)*.
 | 2026-12-09 | Section 0 completed: verified findings for G18 (Java 21), Keycloak 26.8.2 (MySQL 8.4, DPoP, FIPS strict), machine toolchain, and the G15 proposal. Four decisions are open (§0.6). |
 | 2026-12-09 | §0.6 decisions recorded: BC-FIPS 2.0.0 (#4743) with no interim certificates (DEV-01, G21); Java 21 LTS (G18 closed; WMS R4); DEV-12 workload realms with automation-only clients and drift control (G15 closed). FIPS-mode Keycloak in CI is blocked by G21. |
 | 2026-12-09 | ADR-0001 (POC scope) applied. GitLab CI is replaced by GitHub Actions (§4.2, hardening, GHCR, Cosign keyless). The Docker Compose local stack is made one-command, with realm import and Keycloak's MySQL settings. Keycloak is non-FIPS locally and in CI, and G21 no longer blocks Phase 2. "Production: …" deltas are added, along with the AI provider abstraction note. AC10 and AC12 are adjusted. |
+| 2026-12-09 | Required reviews decided: 0 approvals in the POC, all other branch rules kept; two-person review is a production requirement (ADR-0001). |

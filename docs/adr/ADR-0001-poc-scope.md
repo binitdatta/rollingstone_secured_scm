@@ -43,6 +43,7 @@ Each item below is documented where it applies as **"Production: …"**, stating
 |---|---|---|
 | **AWS GovCloud (US)** | Runs on developer machines (Docker Compose) and GitHub-hosted CI runners. There is no cloud deployment in Phase 2. | Federal environment in US authorized regions with dedicated accounts, clusters, Keycloak, MySQL, Kafka, Redis, Temporal, keys, logs and backups (DEV-07). Bedrock in GovCloud for AI (DEV-11). |
 | **Self-managed GitLab** | **GitHub Actions** on `github.com/binitdatta/rollingstone_secured_scm` (§5) | Self-managed GitLab inside the boundary, with self-hosted FIPS-enabled runners, its own registry and KMS-held signing keys (DEV-07). The pipeline stages carry over one for one. |
+| **Two-person review** | The GitHub ruleset on `main` requires **0 approving reviews** while the repository has a single maintainer, because GitHub does not let an author approve their own pull request. Every other branch rule stays (§5). | Every change needs an approving review from a second person who is not the author, enforced by the federal GitLab's protected-branch rules, before merge (FEDRAMP §13 "Source and build"). |
 | **CA-3 interconnection agreements** | Partner, carrier and agency connections are **simulated** with test doubles. Each one gets a **draft** CA-3 record (parties, data, direction, protocol, authentication, owner) from a template. | Signed CA-3 agreements for every customer, agency, carrier, SFTP partner and agency IdP connection before it is enabled (DEV-07, DEV-10). |
 | **Assessor (3PAO) confirmations** | Recorded as open questions next to the control they affect, for example FIPS operating-environment porting (DEV-01) and badge + PIN as MFA (DEV-06, C5). The POC follows the stricter reading. | Each question is answered by the 3PAO, and the answer is recorded before the control is claimed. |
 | **FIPS-mode Keycloak (G21)** | Keycloak 26.x runs in **non-FIPS mode** in the local stack and in CI. The services under test still run BC-FIPS 2.0.0 in approved-only mode. Realm settings that strict mode requires (PBKDF2 with a minimum length of 14, RSA keys, no `RSA1_5`) are applied anyway, so the realms are strict-mode ready. | Keycloak in FIPS strict mode on FIPS-enabled RHEL hosts with BCFKS keystores, once G21 is resolved with a non-interim certificate (DEV-01). |
@@ -87,7 +88,15 @@ Each item below is documented where it applies as **"Production: …"**, stating
 - **Images:**
   - Images go to GitHub Container Registry.
   - They are signed with Cosign **keyless** signing through GitHub OIDC, and carry SBOM and provenance attestations.
-- **Production:** the federal pipeline signs with a KMS-held key, in a registry inside the boundary.
+- **Branch rules (GitHub ruleset on `main`):**
+  - Changes reach `main` only through pull requests.
+  - All CI jobs must pass.
+  - Commits must be signed.
+  - No force pushes or deletions.
+  - **0 required approving reviews** while there is a single maintainer.
+- **Production:**
+  - The federal pipeline signs with a KMS-held key, in a registry inside the boundary.
+  - **Two-person review is required**: every change is approved by someone other than its author before merge (§3).
 
 ### 6. Local stack and tests
 - **One-command local stack.** Docker Compose runs MySQL 8.4 and Keycloak 26.x, with tenant realms imported at startup, so anyone can clone the repository and run it.
@@ -106,3 +115,4 @@ Each item below is documented where it applies as **"Production: …"**, stating
 | Date | Change |
 |---|---|
 | 2026-12-09 | Created and accepted. |
+| 2026-12-09 | Branch rules: 0 required approvals in the POC, all other rules kept; two-person review recorded as a production requirement (§3, §5). |

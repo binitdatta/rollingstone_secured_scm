@@ -170,7 +170,10 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   - Third-party actions pinned to a full commit SHA.
   - No `pull_request_target` on untrusted code.
   - Cosign keyless image signing.
+  - Ruleset on `main`: pull requests only, all checks required, signed commits, no force pushes or deletions,
+    and **0 required approvals** while there is one maintainer.
   - **Production**: a self-managed GitLab inside the boundary, with FIPS-enabled self-hosted runners and KMS-held signing keys.
+    **Two-person review** is required on every change.
 - **Local stack (ADR-0001)**: Docker Compose (MySQL 8.4, Keycloak 26 with imported realms), runnable by anyone after a
   clone. Tests use Testcontainers with the same digest-pinned images.
 - **Brand: "Rollingstone" everywhere.** UI text and docs use `Rollingstone`. Identifiers use `rollingstone`:
