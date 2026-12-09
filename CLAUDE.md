@@ -30,6 +30,14 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
 - **AI employees**: autonomous agents doing warehouse work as non-human principals, through the same
   APIs, policies and audit trail as humans. Neither spec defines them yet (G1), so raise a spec gap
   before building new AI-employee capability.
+- **AI model provider (DEV-11)**: in the federal environment, chatbots and AI employees use **Anthropic Claude
+  on Amazon Bedrock in AWS GovCloud (US)** only. Rules:
+  - Calls take a private path (no public internet). Use FIPS endpoints where offered.
+  - Each workload has its own IAM role, limited to the approved model ARNs. No static AWS keys.
+  - Pin model IDs to what Bedrock lists in GovCloud.
+  - The agent loop and tools run inside the boundary in Rollingstone code. Managed Agents is not used.
+  - Every model call is audited with model, tool and action.
+  - The commercial deployment never uses the federal AWS account.
 
 ## Source of truth
 - `docs/specs/*.md` are authoritative: `WMS_SaaS_Architecture_and_Design.md` (cite as **WMS §NN**)
@@ -59,7 +67,13 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   - No third-party VANs: EDI is translated in `rollingstone-integration-service`.
 - **No outbound third-party calls.** Never add an outbound call to a third-party service (email/SMS, LLM API,
   analytics SaaS, webhooks) unless it is a documented interconnection or a leveraged FedRAMP-authorized service.
-  Otherwise stop and ask. Still open: edge/OT (G3), SFTP/federation ingress (G20).
+  Otherwise stop and ask. Still open: edge/OT (G3).
+- **Ingress paths (DEV-10)**: there are exactly three, all behind the same perimeter:
+  1. `rollingstone-api-gateway` for REST, webhooks and AS2.
+  2. The dedicated SFTP entry point: key authentication only, one tenant-scoped directory per connection.
+  3. The federal Keycloak's public federation endpoints for agency SSO. The admin console and Admin API are never public.
+  
+  Every SFTP partner and every agency IdP has its own CA-3 record.
 
 ## Stack rules
 - **Versions (DEV-01)**:
@@ -70,7 +84,8 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
     No other Boot line is allowed.
   - **MySQL 8.4 LTS**.
   - **Keycloak 26.x** on the latest patch.
-  - Spring Security runs as the resource server. No Quarkus or other frameworks without an ADR (C7).
+  - Spring Security runs as the resource server. **No Quarkus** (DEV-09). Every adapter,
+    edge service and connector is Spring Boot with the shared starters. Any other framework needs an ADR and a DEV amendment.
 - **Keycloak topology (DEV-03)**:
   - The federal environment has its own separate Keycloak deployment.
   - **One realm per tenant** (`rollingstone-<tenant-key>`).

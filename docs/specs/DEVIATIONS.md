@@ -22,6 +22,9 @@ open and Rollingstone has fixed one (**Decision**).
 | DEV-06 | Decision | Session limits and RF badge + PIN re-authentication | FEDRAMP §4; WMS §13 | C3 | 2026-12-09 |
 | DEV-07 | Deviation + Decision | Full-scope federal boundary; separate commercial deployment | WMS §01, §14 (deviation); FEDRAMP §2, §3, §12 (decision) | C6, C9 | 2026-12-09 |
 | DEV-08 | Decision | Service map, data ownership and the three monitoring concerns | WMS §02, §03, §18, §21, §23; FEDRAMP §10, §16, §19 | G4, G5 | 2026-12-09 |
+| DEV-09 | Deviation | No Quarkus: all adapters are Spring Boot services | WMS §20 "Services" (amended, revision R3); FEDRAMP §5 | C7 | 2026-12-09 |
+| DEV-10 | Decision | Separate hardened entry points for SFTP and agency SSO | FEDRAMP §2 "Perimeter", §4 "Federation", §12 "Partners"; DEV-07 | G20 | 2026-12-09 |
+| DEV-11 | Decision | AI model provider: Anthropic Claude on Amazon Bedrock in AWS GovCloud (US) | FEDRAMP §18 "Models and data"; WMS §23 "AI assistant"; DEV-07 | G2 (provider only) | 2026-12-09 |
 
 ---
 
@@ -180,7 +183,7 @@ Further rules:
 
 ### Still open
 - **G3:** where the boundary line falls at warehouse edge and OT sites (edge gateways, RF devices, PLCs).
-- **G20:** SFTP and agency identity federation are not HTTP API-gateway traffic, so their ingress path needs a decision.
+- **G20 (resolved by DEV-10):** SFTP and agency identity federation are not HTTP API-gateway traffic. DEV-10 decides their ingress path.
 
 ## DEV-08 Service map, data ownership and the three monitoring concerns
 **Type:** Decision · **Sections:** WMS §02, §03, §18, §21, §23; FEDRAMP §10, §16, §19 · **Resolves:** G4, G5
@@ -204,6 +207,72 @@ Further rules:
   - Contexts marked **"Spec (thin)"** or **"Proposed — not in spec"** in the map have a reserved service boundary only. Their behavior is not built until a spec section is approved (G19). The same rule already applies to AI employees (G1).
   - New contexts, or changes of ownership, need an edit to SERVICE_MAP.md and an entry in its revision log.
 
+## DEV-09 No Quarkus: all adapters are Spring Boot services
+**Type:** Deviation · **Sections:** WMS §20 "Services" (amended by WMS revision R3); FEDRAMP §5, §14 · **Resolves:** C7
+
+- **Spec said:** WMS §20 listed "Quarkus for selected adapters".
+- **Rollingstone uses:**
+  - **No Quarkus in Rollingstone code.**
+  - Every adapter is a Spring Boot 4.1 service (DEV-01) that uses the shared `rollingstone-*-starter` security, tenant, audit and crypto controls. This covers equipment and protocol adapters, `rollingstone-edge-service` and integration connectors.
+- **Rationale:**
+  - **One set of controls.** FEDRAMP §5 requires one mandatory, reusable Spring security starter. Quarkus code would need a second implementation of the same controls, with separate assessment evidence (FEDRAMP §19, §21).
+  - **One patch stream.** There is a single framework, SBOM and patch stream to keep current (FEDRAMP §14).
+  - **One FIPS validation.** The Java crypto provider is validated once (DEV-01, G18).
+  - **No bypass.** The Spring-specific controls stay in force: DEV-02 (Hibernate tenant filter) and DEV-03 (multi-issuer resolver).
+- **Conditions:**
+  - For edge footprint or startup time, tune Spring Boot (JVM, virtual threads, AOT) first.
+  - Use a **GraalVM native image** only after confirming that the BC-FIPS provider stays in its validated configuration inside a native image (**Verify**, recorded with G18).
+  - Any other framework needs an ADR that shows control parity, plus an amendment to this entry.
+  - **Not affected:** Keycloak is built on Quarkus, but it is a vendor component deployed in FIPS mode (FEDRAMP §7 "Keycloak"), not Rollingstone code.
+
+## DEV-10 Separate hardened entry points for SFTP and agency SSO
+**Type:** Decision · **Sections:** FEDRAMP §2 "Perimeter", §4 "Federation", "Administration", §12 "Partners"; DEV-07 · **Resolves:** G20
+
+- **Issue:** DEV-07 routes every external connection through `rollingstone-api-gateway`. That does not fit two cases: SFTP is not HTTP, and agency single sign-on (OIDC/SAML federation) terminates at the federal Keycloak, not at the API gateway.
+- **Rollingstone uses:** three ingress paths, all behind the **same perimeter** (DDoS protection, load balancer, TLS, rate limiting; FEDRAMP §2 "Perimeter").
+  1. **API gateway** (`rollingstone-api-gateway`): all REST, webhook and AS2 (HTTP) traffic, as in DEV-07.
+  2. **SFTP entry point:** a dedicated, hardened SFTP endpoint, operated as part of `rollingstone-integration-service`. Its rules:
+     - key-based authentication only, with one key per partner connection and no passwords
+     - the server host key is published for host verification (FEDRAMP §12 "Partners")
+     - FIPS-approved algorithms only (FEDRAMP §7)
+     - one isolated, tenant-scoped directory per connection
+     - received files are validated and scanned before processing
+     - nothing else is exposed on this endpoint
+  3. **Agency SSO entry point:** only the **public federation endpoints** of the federal Keycloak (DEV-03), behind the perimeter with WAF rules. Its rules:
+     - the Keycloak admin console and Admin API stay on the private admin plane and are never exposed here (FEDRAMP §4 "Administration")
+     - each agency IdP federation is configured in that agency's tenant realm only
+- **Conditions:**
+  - **Every** SFTP partner connection and **every** agency IdP federation has its own **CA-3 interconnection record**, covering parties, data, direction, protocol, authentication, owner and review date.
+  - Both entry points log to the central audit pipeline (FEDRAMP §10), and appear in the boundary diagram and the CM-8 inventory (G12).
+  - No other ingress path is allowed.
+
+## DEV-11 AI model provider: Anthropic Claude on Amazon Bedrock in AWS GovCloud (US)
+**Type:** Decision · **Sections:** FEDRAMP §18 "Models and data", "Agent identity", "Execution"; WMS §23 "AI assistant"; DEV-07 · **Resolves:** G2 (provider choice only)
+
+- **Spec says:**
+  - FEDRAMP §18 requires assessing the "provider authorization scope and contracts".
+  - DEV-07 allows a model provider only inside the boundary, or as a leveraged FedRAMP-authorized service.
+- **Rollingstone uses:** the Python Flask agentic chatbots (`rollingstone_chatbot`) and the AI employees (`rollingstone-ai-workforce-service` and their agent runtimes) in the federal environment use **Anthropic Claude models through Amazon Bedrock in the AWS GovCloud (US) regions**. No other model provider or endpoint is used in the federal environment.
+- **How it is treated:**
+  - Bedrock in AWS GovCloud (US) is a **leveraged service** under the cloud provider's FedRAMP authorization. It is recorded in the SSP as leveraged/inherited, not as a CA-3 interconnection (DEV-07).
+  - The authorization scope and impact level of Bedrock, **and the availability of each intended Claude model in the GovCloud (US) regions**, must be confirmed before use (**Verify**). Models can reach GovCloud later than commercial regions, so pin the model IDs to what Bedrock lists in the GovCloud region.
+- **Conditions:**
+  - **Access path:**
+    - Calls go over a private path only, with no public internet route: VPC interface endpoints when the federal environment runs in AWS GovCloud (US).
+    - If the federal environment is placed on another cloud, the cross-cloud path needs its own decision first. Cloud selection is still open (C6 follow-up, O12).
+    - Use the FIPS endpoints where AWS offers them for Bedrock in GovCloud (**Verify**, FEDRAMP §7).
+  - **Identity:**
+    - AWS workload identity only, with **no static AWS access keys**. The no-secrets-in-code rule applies.
+    - Each chatbot and each AI employee workload has its own IAM role, allowed to invoke only the approved Claude model ARNs. This sits alongside its own Keycloak client for Rollingstone APIs (FEDRAMP §18 "Agent identity").
+  - **Agent loop:** the agent loop and all tools run **inside the boundary**, in Rollingstone code. Anthropic's hosted Managed Agents service is not available on Bedrock and must not be used. Tools call Rollingstone APIs with scoped tokens, and high-risk actions need human approval (FEDRAMP §18 "Execution").
+  - **Data:**
+    - Prompts and responses stay in the federal environment's AWS account(s).
+    - If Bedrock model invocation logging is enabled, it writes only to the federal environment's protected log store, with approved retention (G13).
+    - Prompt and response content is classified and minimized before sending (G2).
+  - **Audit:** every model call records model ID, tool, action, tenant and correlation ID (FEDRAMP §10, §18).
+  - **Commercial deployment:** it does **not** use the federal AWS account or its Bedrock access (DEV-07). Its model provider is not set by this entry.
+- **Still open under G2:** prompt/data classification, tenant isolation of conversation memory and retrieval, retention, prompt-injection defenses, the tool catalog and per-tool scopes, and the evaluation plan.
+
 ---
 
 ## Revision log
@@ -213,3 +282,4 @@ Further rules:
 | 2026-12-09 | Created. Added DEV-01 to DEV-06. Both "Verify" facts are confirmed: MySQL 8.0 end of life in April 2026, and Spring Boot 3.5 OSS support ended on June 30, 2026. |
 | 2026-12-09 | DEV-01: Java 25 made conditional on BC-FIPS CMVP certificate #4743; fallback is the newest Java LTS listed on the certificate (G18 open). DEV-06: added the MFA constraint (only PIV/PIV-I or FIDO2 badges count as a factor; C5 open). The WMS spec text in §02 and §20 now shows the DEV-01 versions (WMS revision note R2). |
 | 2026-12-09 | Added DEV-07 (full-scope federal boundary; separate commercial US/Europe/Asia deployment; suppliers connect on the customer's behalf; no VANs) and DEV-08 (service map in `SERVICE_MAP.md`; three monitoring concerns). |
+| 2026-12-09 | Added DEV-09 (no Quarkus; WMS §20 amended by revision R3), DEV-10 (separate hardened SFTP and agency SSO entry points behind the same perimeter, each with its own CA-3 record) and DEV-11 (Anthropic Claude on Amazon Bedrock in AWS GovCloud (US) as the federal AI model provider). |
