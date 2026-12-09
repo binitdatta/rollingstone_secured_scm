@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-inventory-service: inventory ledger and reservations (MAP rollingstone-inventory-service, row 8).
+  The only writer of balances, the ledger and reservations (WMS §06; CLAUDE.md "Single writers").
+  Implements: docs/plan/PHASE-2-FOUNDATION.md §5; WMS §06, §09 16 and "Compensation", §17, §18, §19, §22;
+  DEV-01, DEV-02, DEV-03, DEV-08; FEDRAMP §5, §7, §8, §10
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../platform/rollingstone-parent/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>rollingstone-inventory-service</artifactId>
+  <name>Rollingstone inventory service</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-security-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-audit-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-flyway</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>src/main/resources-filtered</directory>
+        <filtering>true</filtering>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <!-- ADR-0004: Jib image on the digest-pinned Temurin 21 JRE base (configured in rollingstone-parent). -->
+      <plugin>
+        <groupId>com.google.cloud.tools</groupId>
+        <artifactId>jib-maven-plugin</artifactId>
+        <configuration>
+          <to>
+            <image>rollingstone-inventory-service</image>
+          </to>
+          <container>
+            <mainClass>com.rollingstone.inventory.RollingstoneInventoryServiceApplication</mainClass>
+            <ports>
+              <port>8080</port>
+              <port>8081</port>
+            </ports>
+          </container>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

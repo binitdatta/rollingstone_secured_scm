@@ -1,0 +1,18 @@
+# Local profile for the Docker Compose stack (infra/local). Run after infra/local/bootstrap.sh, with the variables
+# from infra/local/.env.local exported. Synthetic data only (ADR-0001).
+# Kafka is not part of the local stack (plan §4.1), so both relays are off and events stay in their outboxes; the
+# audit health check tolerates a long local backlog. Production: relays on, backlog alarm at two minutes.
+# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1
+rollingstone:
+  security:
+    trusted-issuers:
+      - tenant-key: tenant-a
+        issuer-uri: ${ROLLINGSTONE_KEYCLOAK_URL:http://localhost:8180}/realms/rollingstone-tenant-a
+      - tenant-key: tenant-b
+        issuer-uri: ${ROLLINGSTONE_KEYCLOAK_URL:http://localhost:8180}/realms/rollingstone-tenant-b
+  audit:
+    relay-enabled: false
+    max-backlog-age: PT8H
+  inventory:
+    outbox:
+      relay-enabled: false

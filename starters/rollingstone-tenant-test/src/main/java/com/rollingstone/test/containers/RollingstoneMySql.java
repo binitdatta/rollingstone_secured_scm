@@ -68,6 +68,43 @@ public final class RollingstoneMySql {
         return new Credentials(username, password);
     }
 
+    private static final java.util.Map<String, java.util.Map<String, String>> PROVISIONED = new java.util.HashMap<>();
+
+    /**
+     * Applies a users template such as {@code infra/local/mysql/rollingstone-users.sql.tmpl}, the same file the Compose
+     * stack uses, replacing each {@code @@NAME@@} placeholder with a generated password. Runs once per JVM per template.
+     *
+     * @return placeholder name to generated password
+     */
+    public static synchronized java.util.Map<String, String> provisionFromTemplate(String repositoryRelativePath) {
+        return PROVISIONED.computeIfAbsent(repositoryRelativePath, path -> {
+            String template;
+            try {
+                template = java.nio.file.Files.readString(RepositoryRoot.resolve(path));
+            }
+            catch (java.io.IOException ex) {
+                throw new IllegalStateException("Cannot read " + path, ex);
+            }
+            java.util.Map<String, String> passwords = new java.util.LinkedHashMap<>();
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("@@([A-Z_]+)@@").matcher(template);
+            while (matcher.find()) {
+                passwords.computeIfAbsent(matcher.group(1), name -> TestSecrets.password());
+            }
+            String sql = template.replaceAll("(?m)^--.*$", "");
+            for (java.util.Map.Entry<String, String> entry : passwords.entrySet()) {
+                sql = sql.replace("@@" + entry.getKey() + "@@", entry.getValue());
+            }
+            executeAsRoot(java.util.Arrays.stream(sql.split(";")).map(String::trim).filter(statement -> !statement.isEmpty())
+                    .toArray(String[]::new));
+            return java.util.Map.copyOf(passwords);
+        });
+    }
+
+    /** Opens a connection as the given user (for least-privilege tests). */
+    public static Connection connectionAs(String schema, String username, String password) throws SQLException {
+        return DriverManager.getConnection(jdbcUrl(schema), username, password);
+    }
+
     /** Runs administrative SQL as root (schema and user provisioning in tests). */
     public static void executeAsRoot(String... statements) {
         try (Connection connection = rootConnection(); Statement statement = connection.createStatement()) {

@@ -26,13 +26,33 @@ public class AuditRecorder {
 
     private final AuditOutboxWriter writer;
     private final TransactionTemplate requiresNew;
+    private final TransactionTemplate suspendCaller;
     private final Counter writeFailures;
     private volatile java.time.Instant lastWriteFailure;
 
     public AuditRecorder(AuditOutboxWriter writer, PlatformTransactionManager transactionManager, MeterRegistry meters) {
+        this(writer, transactionManager, null, meters);
+    }
+
+    /**
+     * @param jdbcTransactions a JDBC transaction manager on the audit DataSource, for the independent write
+     * @param callerTransactions the application's primary transaction manager (for example JPA), or null. A caller's
+     *        transaction from it is suspended before an independent write: a JPA transaction binds its connection to
+     *        the DataSource without marking it as a JDBC transaction, so REQUIRES_NEW on the JDBC manager alone would
+     *        reuse that connection, which a failed operation has already marked rollback-only.
+     */
+    public AuditRecorder(AuditOutboxWriter writer, PlatformTransactionManager jdbcTransactions,
+            PlatformTransactionManager callerTransactions, MeterRegistry meters) {
         this.writer = writer;
-        this.requiresNew = new TransactionTemplate(transactionManager);
+        this.requiresNew = new TransactionTemplate(jdbcTransactions);
         this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        if (callerTransactions != null && callerTransactions != jdbcTransactions) {
+            this.suspendCaller = new TransactionTemplate(callerTransactions);
+            this.suspendCaller.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        }
+        else {
+            this.suspendCaller = null;
+        }
         this.writeFailures = Counter.builder("rollingstone.audit.write.failures")
                 .description("Audit events that could not be written to the outbox").register(meters);
     }
@@ -44,7 +64,13 @@ public class AuditRecorder {
     /** @return true if the event was stored */
     public boolean recordIndependently(AuditEvent event) {
         try {
-            requiresNew.executeWithoutResult(status -> writer.write(partitionOf(event), event));
+            if (suspendCaller == null) {
+                requiresNew.executeWithoutResult(status -> writer.write(partitionOf(event), event));
+            }
+            else {
+                suspendCaller.executeWithoutResult(suspended ->
+                        requiresNew.executeWithoutResult(status -> writer.write(partitionOf(event), event)));
+            }
             return true;
         }
         catch (RuntimeException ex) {

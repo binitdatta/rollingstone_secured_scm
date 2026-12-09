@@ -74,8 +74,10 @@ public class AuditAutoConfiguration {
 
     @Bean
     AuditRecorder auditRecorder(AuditOutboxWriter writer, DataSource dataSource,
+            org.springframework.beans.factory.ObjectProvider<PlatformTransactionManager> transactionManager,
             org.springframework.beans.factory.ObjectProvider<MeterRegistry> meters) {
-        return new AuditRecorder(writer, jdbcTransactions(dataSource), meters.getIfAvailable(SimpleMeterRegistry::new));
+        return new AuditRecorder(writer, jdbcTransactions(dataSource), transactionManager.getIfUnique(),
+                meters.getIfAvailable(SimpleMeterRegistry::new));
     }
 
     @Bean

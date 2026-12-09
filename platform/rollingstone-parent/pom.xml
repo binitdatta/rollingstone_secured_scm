@@ -117,6 +117,17 @@
           <groupId>org.springframework.boot</groupId>
           <artifactId>spring-boot-maven-plugin</artifactId>
           <version>${spring-boot.version}</version>
+          <!-- Services that declare this plugin get an executable jar (the parent is not spring-boot-starter-parent).
+               BC-FIPS verifies its own module checksum and cannot do so from inside a nested jar, so run the
+               extracted layout (java -Djarmode=tools -jar app.jar extract), as the Jib image does (DEV-01). -->
+          <executions>
+            <execution>
+              <id>repackage</id>
+              <goals>
+                <goal>repackage</goal>
+              </goals>
+            </execution>
+          </executions>
         </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>

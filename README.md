@@ -61,6 +61,28 @@ Everything `bootstrap.sh` generates is git-ignored:
 Keycloak runs in non-FIPS dev mode over HTTP on localhost (ADR-0001; G21). *Production:* FIPS strict mode, TLS and
 a separate federal deployment. MySQL requires TLS for every connection.
 
+### Inventory service on the local stack
+
+`rollingstone-inventory-service` (MAP row 8) runs against the stack with the `local` profile. Flyway migrates as
+`rs_inventory_migrator`; the service itself connects as the DML-only `rs_inventory_app`.
+
+```bash
+./mvnw -B -ntp install -DskipTests
+cd services/rollingstone-inventory-service/target
+java -Djarmode=tools -jar rollingstone-inventory-service-0.1.0-SNAPSHOT.jar extract --destination extracted
+set -a; . ../../../infra/local/.env.local; set +a
+SPRING_PROFILES_ACTIVE=local java -jar extracted/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar
+# API on :8080, actuator on :8081
+```
+
+Run the **extracted** layout, not the fat jar: BC-FIPS checks its own module checksum at startup and cannot do so
+from inside a nested jar, so the fat jar exits with `Module checksum failed`. The Jib image already holds every
+dependency as a plain jar.
+
+Get a workload token with `private_key_jwt` using a key from `infra/local/.generated/keys/<tenant>/` (see
+`KeycloakTokens.clientAssertion` in `rollingstone-tenant-test`). Kafka is not part of the local stack, so the event
+and audit relays are off and events stay in their outboxes. *Production:* relays on, Kafka over TLS (ADR-0003).
+
 ## CI
 
 `.github/workflows/ci.yml` runs these jobs on every pull request and every push to `main`:

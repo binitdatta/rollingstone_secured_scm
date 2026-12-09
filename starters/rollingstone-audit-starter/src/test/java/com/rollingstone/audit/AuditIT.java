@@ -157,6 +157,18 @@ class AuditIT {
     }
 
     @Test
+    void aFailureInsideACallersTransactionIsStillAuditedOnItsOwnConnection() throws Exception {
+        double failuresBefore = metric("rollingstone_audit_write_failures_total");
+        HttpResponse<String> response = post("/v1/fixture/counters/gamma?fail=true&nested=true", token("inventory.receive"),
+                null);
+        assertThat(response.statusCode()).isEqualTo(500);
+        assertThat(counterRows("gamma")).isZero();
+        assertThat(events("domain-action", "FAILURE")).anySatisfy(event ->
+                assertThat(event.get("resource").asString()).isEqualTo("counter/gamma"));
+        assertThat(metric("rollingstone_audit_write_failures_total")).isEqualTo(failuresBefore);
+    }
+
+    @Test
     void whenTheAuditWriteFailsTheChangeRollsBackAndAnAlertIsRaised() throws Exception {
         double failuresBefore = metric("rollingstone_audit_write_failures_total");
         RollingstoneMySql.executeAsRoot("RENAME TABLE " + SCHEMA + ".audit_outbox TO " + SCHEMA + ".audit_outbox_moved");
