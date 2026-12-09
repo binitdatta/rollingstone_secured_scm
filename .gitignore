@@ -1,10 +1,25 @@
+# OS / editor
 .DS_Store
+.idea/
+*.iml
+.vscode/
 .claude/settings.local.json
+
+# Secrets and generated credentials: never committed (FEDRAMP §9; ADR-0001 §3)
 .env
+.env.*
+!.env.example
 *.pem
 *.key
 *.p12
 *.jks
+*.bcfks
+infra/keycloak/.generated/
+infra/local/.generated/
+
+# Build output
 target/
 __pycache__/
 .venv/
+.pytest_cache/
+.ruff_cache/

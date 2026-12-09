@@ -1,0 +1,51 @@
+# Rollingstone Python area: uv workspace for the agentic chatbots and AI employees.
+# Implements: docs/plan/PHASE-2-FOUNDATION.md §1 "Python"; FEDRAMP §6 "Runtime", "Reusable packages", "Testing";
+# DEV-11; ADR-0001 §4. Package behavior arrives with the agent work (G1, G2, G19).
+[project]
+name = "rollingstone-agents"
+version = "0.1.0"
+description = "Rollingstone Python workspace (reserved in Phase 2)."
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "rollingstone-security",
+    "rollingstone-tenant",
+    "rollingstone-audit",
+    "rollingstone-chatbot",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "ruff>=0.14",
+    "bandit>=1.8",
+    "pip-audit>=2.9",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/*"]
+
+[tool.uv.sources]
+rollingstone-security = { workspace = true }
+rollingstone-tenant = { workspace = true }
+rollingstone-audit = { workspace = true }
+rollingstone-chatbot = { workspace = true }
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "S", "UP", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages", "apps"]
+addopts = "--import-mode=importlib"
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

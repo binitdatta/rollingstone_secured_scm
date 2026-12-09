@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-parent: build rules shared by every starter and service.
+  Implements: docs/plan/PHASE-2-FOUNDATION.md §1 "Rules"; DEV-01 (Java 21, Spring Boot 4.1.x, BC-FIPS 2.0.0), DEV-09 (no Quarkus);
+  FEDRAMP §4 "Passwords" (no bcrypt/scrypt/argon2), §5 "Enforcement", §7, §13 "Scanning", "Artifacts"
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-bom</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../rollingstone-bom/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>rollingstone-parent</artifactId>
+  <packaging>pom</packaging>
+  <name>Rollingstone parent</name>
+
+  <properties>
+    <!-- DEV-01 / G18 closed: Java 21 LTS, the newest LTS listed on CMVP certificate #4743. -->
+    <java.release>21</java.release>
+    <maven.compiler.release>${java.release}</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!-- Test JVMs run BC-FIPS in approved-only mode, exactly like the services (DEV-01; FEDRAMP §7). -->
+    <rollingstone.test.argLine>-Dorg.bouncycastle.fips.approved_only=true -XX:+EnableDynamicAgentLoading -Xshare:off</rollingstone.test.argLine>
+
+    <!-- Runtime base image for Jib, pinned by digest (ADR-0004). Tag: eclipse-temurin:21.0.13.1_2-jre-noble. -->
+    <rollingstone.jre.image>eclipse-temurin@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443</rollingstone.jre.image>
+
+    <compiler-plugin.version>3.15.0</compiler-plugin.version>
+    <surefire.version>3.5.6</surefire.version>
+    <enforcer-plugin.version>3.6.2</enforcer-plugin.version>
+    <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
+    <spotbugs-plugin.version>4.10.5.0</spotbugs-plugin.version>
+    <findsecbugs.version>1.14.0</findsecbugs.version>
+    <jib-plugin.version>3.5.3</jib-plugin.version>
+    <dependency-check.version>12.2.2</dependency-check.version>
+    <build-helper.version>3.6.1</build-helper.version>
+    <resources-plugin.version>3.3.1</resources-plugin.version>
+    <jar-plugin.version>3.4.2</jar-plugin.version>
+    <install-plugin.version>3.1.4</install-plugin.version>
+    <deploy-plugin.version>3.1.4</deploy-plugin.version>
+  </properties>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>${compiler-plugin.version}</version>
+          <configuration>
+            <release>${java.release}</release>
+            <parameters>true</parameters>
+            <compilerArgs>
+              <arg>-Xlint:all,-processing,-serial</arg>
+            </compilerArgs>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>${resources-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>${jar-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>${install-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>${deploy-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>${surefire.version}</version>
+          <configuration>
+            <argLine>${rollingstone.test.argLine}</argLine>
+            <excludes>
+              <exclude>**/*IT.java</exclude>
+            </excludes>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <version>${surefire.version}</version>
+          <configuration>
+            <argLine>${rollingstone.test.argLine}</argLine>
+            <includes>
+              <include>**/*IT.java</include>
+            </includes>
+          </configuration>
+          <executions>
+            <execution>
+              <goals>
+                <goal>integration-test</goal>
+                <goal>verify</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>${spring-boot.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>build-helper-maven-plugin</artifactId>
+          <version>${build-helper.version}</version>
+        </plugin>
+        <!-- FEDRAMP §13 "Artifacts": CycloneDX SBOM for every module. -->
+        <plugin>
+          <groupId>org.cyclonedx</groupId>
+          <artifactId>cyclonedx-maven-plugin</artifactId>
+          <version>${cyclonedx-plugin.version}</version>
+          <configuration>
+            <projectType>application</projectType>
+            <schemaVersion>1.6</schemaVersion>
+            <includeTestScope>false</includeTestScope>
+            <outputFormat>json</outputFormat>
+          </configuration>
+        </plugin>
+        <!-- FEDRAMP §13 "Scanning": SpotBugs with FindSecBugs; high findings fail (sast job). -->
+        <plugin>
+          <groupId>com.github.spotbugs</groupId>
+          <artifactId>spotbugs-maven-plugin</artifactId>
+          <version>${spotbugs-plugin.version}</version>
+          <configuration>
+            <effort>Max</effort>
+            <threshold>High</threshold>
+            <failOnError>true</failOnError>
+            <excludeFilterFile>${maven.multiModuleProjectDirectory}/security/spotbugs-exclude.xml</excludeFilterFile>
+            <plugins>
+              <plugin>
+                <groupId>com.h3xstream.findsecbugs</groupId>
+                <artifactId>findsecbugs-plugin</artifactId>
+                <version>${findsecbugs.version}</version>
+              </plugin>
+            </plugins>
+          </configuration>
+        </plugin>
+        <!-- FEDRAMP §13 "Scanning" (SCA): OWASP Dependency-Check; CVSS >= 7 fails unless an approved exception exists. -->
+        <plugin>
+          <groupId>org.owasp</groupId>
+          <artifactId>dependency-check-maven</artifactId>
+          <version>${dependency-check.version}</version>
+          <configuration>
+            <failBuildOnCVSS>7</failBuildOnCVSS>
+            <skipTestScope>true</skipTestScope>
+            <suppressionFiles>
+              <suppressionFile>${maven.multiModuleProjectDirectory}/security/dependency-check-suppressions.xml</suppressionFile>
+            </suppressionFiles>
+            <formats>
+              <format>HTML</format>
+              <format>JSON</format>
+            </formats>
+            <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+          </configuration>
+        </plugin>
+        <!-- FEDRAMP §9, §13: container images built with Jib on a digest-pinned JRE 21 base (ADR-0004). -->
+        <plugin>
+          <groupId>com.google.cloud.tools</groupId>
+          <artifactId>jib-maven-plugin</artifactId>
+          <version>${jib-plugin.version}</version>
+          <configuration>
+            <from>
+              <image>${rollingstone.jre.image}</image>
+              <platforms>
+                <platform>
+                  <architecture>amd64</architecture>
+                  <os>linux</os>
+                </platform>
+                <platform>
+                  <architecture>arm64</architecture>
+                  <os>linux</os>
+                </platform>
+              </platforms>
+            </from>
+            <container>
+              <user>65532:65532</user>
+              <jvmFlags>
+                <jvmFlag>-Dorg.bouncycastle.fips.approved_only=true</jvmFlag>
+              </jvmFlags>
+              <creationTime>USE_CURRENT_TIMESTAMP</creationTime>
+            </container>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>${enforcer-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>rollingstone-rules</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <requireJavaVersion>
+                  <version>[21,22)</version>
+                  <message>DEV-01: Rollingstone builds and runs on Java 21 LTS (BC-FIPS certificate #4743).</message>
+                </requireJavaVersion>
+                <requireMavenVersion>
+                  <version>[3.6.3,)</version>
+                </requireMavenVersion>
+                <requireProperty>
+                  <property>java.release</property>
+                  <regex>21</regex>
+                  <regexMessage>DEV-01: java.release must be 21.</regexMessage>
+                </requireProperty>
+                <bannedDependencies>
+                  <message>
+Banned dependency. See rollingstone-parent/pom.xml:
+  DEV-01: only Spring Boot 4.1.x, and only bc-fips 2.0.0 (CMVP #4743); no non-FIPS Bouncy Castle.
+  DEV-09: no Quarkus.
+  FEDRAMP §4 "Passwords": no bcrypt, scrypt or argon2 libraries.
+                  </message>
+                  <searchTransitive>true</searchTransitive>
+                  <excludes>
+                    <!-- DEV-01: Spring Boot 4.1.x only -->
+                    <exclude>org.springframework.boot:*:(,4.1.0)</exclude>
+                    <exclude>org.springframework.boot:*:[4.2.0,)</exclude>
+                    <!-- DEV-09: no Quarkus -->
+                    <exclude>io.quarkus</exclude>
+                    <exclude>io.quarkus.*</exclude>
+                    <!-- DEV-01: BC-FJA 2.0.0 (CMVP #4743) only; no interim 2.1.x line, no non-FIPS Bouncy Castle -->
+                    <exclude>org.bouncycastle:bc-fips</exclude>
+                    <exclude>org.bouncycastle:bctls-fips:[2.1.0,)</exclude>
+                    <exclude>org.bouncycastle:bcutil-fips:[2.1.0,)</exclude>
+                    <exclude>org.bouncycastle:bcpkix-fips:[2.1.0,)</exclude>
+                    <exclude>org.bouncycastle:bcprov-*</exclude>
+                    <exclude>org.bouncycastle:bcpkix-jdk*</exclude>
+                    <exclude>org.bouncycastle:bctls-jdk*</exclude>
+                    <exclude>org.bouncycastle:bcutil-jdk*</exclude>
+                    <!-- FEDRAMP §4 "Passwords": PBKDF2 only -->
+                    <exclude>org.mindrot:jbcrypt</exclude>
+                    <exclude>at.favre.lib:bcrypt</exclude>
+                    <exclude>de.svenkubiak:jBCrypt</exclude>
+                    <exclude>com.lambdaworks:scrypt</exclude>
+                    <exclude>de.mkammerer:argon2-jvm</exclude>
+                    <exclude>de.mkammerer:argon2-jvm-nolibs</exclude>
+                    <exclude>com.password4j:password4j</exclude>
+                  </excludes>
+                  <includes>
+                    <include>org.bouncycastle:bc-fips:[2.0.0]</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

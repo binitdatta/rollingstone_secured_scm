@@ -1,0 +1,20 @@
+# gitleaks configuration (FEDRAMP §9, §13 "Scanning"; CLAUDE.md "No secrets in code").
+# Runs in CI on every change and locally as a pre-commit hook (docs/plan/PHASE-2-FOUNDATION.md §4.2).
+title = "Rollingstone gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# Rollingstone-specific: a generated password variable in an env file must never be committed.
+[[rules]]
+id = "rollingstone-generated-password"
+description = "Rollingstone generated credential assigned in an env-style file"
+regex = '''(?i)ROLLINGSTONE_[A-Z0-9_]*(PASSWORD|SECRET|PRIVATE_KEY)\s*=\s*['"]?[^\s'"$]{8,}'''
+keywords = ["rollingstone_"]
+
+[allowlist]
+description = "Specs and archived PDFs contain no secrets; JSON templates hold placeholders only"
+paths = [
+  '''docs/specs/.*\.pdf''',
+  '''agents/uv\.lock''',
+]

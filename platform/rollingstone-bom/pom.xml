@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-bom: the single place where Rollingstone pins third-party versions.
+  Implements: docs/plan/PHASE-2-FOUNDATION.md §1; DEV-01 (Spring Boot 4.1.x, BC-FIPS 2.0.0 under CMVP #4743,
+  MySQL 8.4 LTS); FEDRAMP §5 "Enforcement", §7; FEDRAMP §13 "Source and build"
+
+  Re-check CMVP certificate #4743 before changing any org.bouncycastle version (DEV-01 "Re-checks").
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.rollingstone</groupId>
+  <artifactId>rollingstone-bom</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>Rollingstone BOM</name>
+
+  <properties>
+    <!-- DEV-01: latest Spring Boot 4.1 patch. No other Boot line is allowed (enforced in rollingstone-parent). -->
+    <spring-boot.version>4.1.3</spring-boot.version>
+    <!-- DEV-01: BC-FJA 2.0.0, CMVP certificate #4743 (FIPS 140-3, non-interim, sunset 2029-07-28). -->
+    <bc-fips.version>2.0.0</bc-fips.version>
+    <!-- BCJSSE and its util module from the 2.0.x line, which depends on bc-fips [2.0.0,2.1.0). They are not
+         separately validated modules; all their cryptography is performed by BC-FJA 2.0.0. -->
+    <bctls-fips.version>2.0.25</bctls-fips.version>
+    <bcutil-fips.version>2.0.8</bcutil-fips.version>
+    <archunit.version>1.5.1</archunit.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+
+      <!-- FIPS (DEV-01; FEDRAMP §7) -->
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bc-fips</artifactId>
+        <version>${bc-fips.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bctls-fips</artifactId>
+        <version>${bctls-fips.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcutil-fips</artifactId>
+        <version>${bcutil-fips.version}</version>
+      </dependency>
+
+      <!-- Architecture tests (FEDRAMP §5 "Enforcement") -->
+      <dependency>
+        <groupId>com.tngtech.archunit</groupId>
+        <artifactId>archunit-junit5</artifactId>
+        <version>${archunit.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.tngtech.archunit</groupId>
+        <artifactId>archunit</artifactId>
+        <version>${archunit.version}</version>
+      </dependency>
+
+      <!-- Rollingstone starters -->
+      <dependency>
+        <groupId>com.rollingstone</groupId>
+        <artifactId>rollingstone-security-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.rollingstone</groupId>
+        <artifactId>rollingstone-tenant-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.rollingstone</groupId>
+        <artifactId>rollingstone-audit-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.rollingstone</groupId>
+        <artifactId>rollingstone-tenant-test</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

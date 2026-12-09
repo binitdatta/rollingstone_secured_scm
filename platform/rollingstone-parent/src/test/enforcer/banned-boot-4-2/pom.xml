@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Enforcer fixture (must fail: DEV-01 Spring Boot line). Used only by scripts/test-enforcer-rules.sh; never part of the reactor.
+     Implements: docs/plan/PHASE-2-FOUNDATION.md §1 "Rules" -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../../../pom.xml</relativePath>
+  </parent>
+  <artifactId>enforcer-fixture-banned-boot-4-2</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot</artifactId>
+      <version>4.2.0</version>
+    </dependency>
+  </dependencies>
+</project>

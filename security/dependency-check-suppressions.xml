@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OWASP Dependency-Check suppressions. Each suppress element's notes must name its security/exceptions.yaml id.
+     Implements: FEDRAMP §13 "Scanning", §14 "Remediation" -->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+</suppressions>

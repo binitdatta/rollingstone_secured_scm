@@ -1,0 +1,11 @@
+# Implements: FEDRAMP §6 "Reusable packages"; FEDRAMP §10
+[project]
+name = "rollingstone-audit"
+version = "0.1.0"
+description = "Rollingstone audit package (FEDRAMP §6 platform_audit). Reserved in Phase 2."
+requires-python = ">=3.13,<3.15"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"

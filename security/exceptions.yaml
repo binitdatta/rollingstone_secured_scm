@@ -1,0 +1,18 @@
+# Approved, time-boxed scan exceptions (FEDRAMP §13 "Testing and release", §14 "Remediation").
+# Every suppression in a scanner configuration (Grype, Trivy, Dependency-Check, SpotBugs, Semgrep)
+# must reference an entry here by id. scripts/check-security-exceptions.py fails CI when an entry has
+# expired, lacks an owner or justification, or when a scanner suppression has no matching entry.
+#
+# Entry shape:
+#   - id: RS-EXC-0001
+#     tool: grype | trivy | dependency-check | spotbugs | semgrep | pip-audit
+#     finding: CVE-YYYY-NNNNN or rule id
+#     component: affected package or path
+#     severity: critical | high | medium | low
+#     justification: why it is not exploitable here, or the compensating control
+#     owner: accountable person or team
+#     approved_by: approver (must differ from owner)
+#     expires: YYYY-MM-DD (no more than 90 days after approval)
+#
+# Implements: FEDRAMP §13, §14; docs/plan/PHASE-2-FOUNDATION.md §4.2 "sca-sbom"
+exceptions: []
