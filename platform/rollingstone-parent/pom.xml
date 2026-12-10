@@ -45,7 +45,7 @@
     <resources-plugin.version>3.3.1</resources-plugin.version>
     <jar-plugin.version>3.4.2</jar-plugin.version>
     <dependency-plugin.version>3.8.1</dependency-plugin.version>
-    <install-plugin.version>3.1.4</install-plugin.version>
+    <install-plugin.version>3.2.0</install-plugin.version>
     <deploy-plugin.version>3.1.4</deploy-plugin.version>
   </properties>
 
