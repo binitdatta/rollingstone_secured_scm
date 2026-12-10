@@ -30,6 +30,7 @@ Only the text in the table below differs from the PDF; everything else is the PD
 | R3 | 2026-12-09 | Quarkus removed: every adapter is a Spring Boot 4.1 service using the shared Rollingstone starters. | DEV-09; C7 |
 | R4 | 2026-12-09 | Java version settled at Java 21 LTS: BC-FIPS certificate #4743 (BC-FJA 2.0.0) lists Java 8, 11, 17 and 21, not 25. R2's "Java 25 LTS (conditional)" is replaced. | DEV-01; G18 |
 | R5 | 2026-12-10 | The message broker is RabbitMQ 4.x instead of Kafka. The §17 reliability requirements are unchanged; ADR-0005 says how RabbitMQ meets them. | DEV-13; O5 |
+| R6 | 2026-12-10 | §17 gains a row of SaaS and reference-data events (tenant, access, facility, master data), so other services can keep their own projections (§03). §16 gains the master-data maintainer and approver roles for the dual approval of sensitive master data (FEDRAMP §11). | Maintainer decisions D1, D3 (Phase 3a plan); ADR-0006; G8, G9 |
 
 | Location | Original text (PDF) | Text in this document | Rev. |
 |---|---|---|---|
@@ -39,14 +40,21 @@ Only the text in the table below differs from the PDF; everything else is the PD
 | §20 table, row "Services" | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. | Java 21 LTS (see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). | R2, R3, R4 |
 | §20 table, row "Security" | Keycloak, Spring Security, OPA or equivalent, cloud secret manager and workload identity. | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. | R2 |
 | §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8.4 LTS, RabbitMQ, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | R1, R2, R5 |
+| §16 table, new row "Master-data maintainer / approver" | (none) | Propose sensitive master-data changes / approve them; never one's own change. | R6 |
+| §17 table, new row "SaaS and reference-data events" | (none) | TenantActivated, TenantSuspended, UserScopeChanged, UserDisabled, WarehouseChanged, LocationChanged, ItemChanged, PartnerChanged. | R6 |
 
 - **Java version:** Java 21 LTS (R4). Java 25 was conditional in R2, but is not listed on BC-FIPS certificate #4743 (DEV-01; G18 closed).
 - **Superseded text:** the DEV entries in `docs/specs/DEVIATIONS.md` override any spec text they conflict with.
-- **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C7, C10, C11, G18, O5).
+- **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C7, C10, C11, G8, G9, G18, O5).
 - **Quarkus:** removed from §20 by R3 (DEV-09). Keycloak, a vendor component built on Quarkus, is not affected.
 - **Message broker:** RabbitMQ replaces Kafka in §02, §17 and §20 (R5; DEV-13). §17 keeps its wording on
   partitions and ordering: ADR-0005 meets "partition ordering by aggregate" with an ordered relay and
   single-active-consumer queues, and "controlled replay" with retained streams.
+- **SaaS and reference-data events (R6):** each is a full-state "changed" event keyed by aggregate ID, so a
+  consumer can rebuild its projection by replaying the owner's stream from the start. The streams keep these
+  events without an age limit (ADR-0005, revision of 2026-12-10). The policy model that consumes the
+  `UserScope*` events is ADR-0006.
+- **Master-data roles (R6):** the sensitive changes that need dual approval are listed in ADR-0006.
 
 ### Table of contents
 
@@ -378,6 +386,7 @@ The following matrix is illustrative; every grant remains subject to tenant, fac
 | Quality inspector | Record inspection and authorized disposition changes. |
 | Equipment engineer | Maintain integration configuration; no implicit business inventory write access. |
 | Auditor / integration client | Read authorized audit records / invoke explicitly scoped machine APIs. |
+| Master-data maintainer / approver | Propose sensitive master-data changes / approve them; never one's own change. |
 
 ## 17 Event-driven integration and consistency
 <!-- p.19 · 17 / ARCHITECTURE & DESIGN -->
@@ -390,6 +399,7 @@ Use RabbitMQ for business events and durable workflow orchestration for multi-do
 | Outbound events | OutboundOrderCreated, WavePlanned, WaveApproved, InventoryAllocated, WaveReleased. |
 | Execution events | ReplenishmentCompleted, PickCompleted, ShortPickReported, CartonPacked, ShipmentConfirmed. |
 | Equipment events | MovementCompleted, EquipmentUnavailable, CommandFailed. |
+| SaaS and reference-data events | TenantActivated, TenantSuspended, UserScopeChanged, UserDisabled, WarehouseChanged, LocationChanged, ItemChanged, PartnerChanged. |
 | Event envelope | Event ID, type, schema version, tenant, facility, aggregate ID/version, timestamp, correlation and causation IDs. |
 | Reliability | Transactional outbox, inbox/deduplication, partition ordering by aggregate, retry, dead-letter and controlled replay. |
 | Saga | Reserve inventory, create tasks, release wave; compensate unused reservations and unstarted tasks on failure. |

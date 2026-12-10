@@ -1,6 +1,6 @@
 # Rollingstone Phase 3a: SaaS foundation, facility and master data, portal shell
 
-> **Product:** Rollingstone · **Status:** Proposed plan, awaiting approval. No code is written until it is approved and the Section 0 decisions are made. · **Date:** 2026-12-10
+> **Product:** Rollingstone · **Status:** Approved 2026-12-10; Section 0 decisions made. · **Date:** 2026-12-10
 > **Implements:** WMS §02, §03 "SaaS and facility", §04, §14 "Isolation", "Provisioning", §15, §16, §17, §18 "Facility", "Equipment and security", §19; FEDRAMP §3, §4, §5, §8, §10, §11; MAP rows 1–4, 8 (DEV-08); DEV-02, DEV-03, DEV-04, DEV-06, DEV-12; ADR-0001; G8, G9, G19
 > **Inputs:** `docs/plan/ROADMAP.md`, `docs/plan/PHASE-2-FOUNDATION.md`, `docs/specs/*.md`, `docs/analysis/spec-gap-analysis.md`
 
@@ -33,7 +33,19 @@ Phase 3a builds the SaaS foundation that every later business capability sits on
 
 ## 0. Decisions needed before building
 
-The specs and DEV entries settle most of this phase. These do not, and each needs your decision. My recommendation comes first.
+The specs and DEV entries settle most of this phase. These did not, and the maintainer decided them on 2026-12-10:
+
+| # | Decision (2026-12-10) | Recorded in |
+|---|---|---|
+| D1 | As recommended: the eight events, full state, streams without an age limit | WMS §17 revision R6; MAP rows 1–4; ADR-0005 revision |
+| D2 | As recommended | ADR-0006 |
+| D3 | All four kinds of change need dual approval, as listed below; roles as recommended | ADR-0006 §5; WMS §16 revision R6 |
+| D4 | As recommended: the step machine now, Temporal in Phase 6 | this plan, §3.1 |
+| D5 | As recommended: the organization-key landing page | this plan, §4 |
+| D6 | **Keycloak stays 26.2.5 locally.** It is shared with the maintainer's other projects, so it is not upgraded. Rollingstone realms keep the RSA 4096 workaround, and tests keep Keycloak 26.8.2 | this plan, §1 |
+| D7 | As recommended | this plan, §2.4 |
+
+The options as proposed:
 
 | # | Decision | Why it is open | Recommendation |
 |---|---|---|---|
@@ -52,9 +64,9 @@ The specs and DEV entries settle most of this phase. These do not, and each need
 | Item | Now | Needed | Action (you run it) |
 |---|---|---|---|
 | RabbitMQ | 4.0.6 (Homebrew), running | 4.x; 4.4.x recommended (tests pin 4.4.1) | nothing to install; `setup.sh rabbitmq` imports the topology. Upgrading needs the generic-UNIX tarball, since Homebrew has no Intel bottles |
-| Node.js | 24.12.0 (nodejs.org installer) | Angular 22 requires **≥ 24.15** (or 22.22.3+) | install `node-v24.24.0.pkg` from nodejs.org (Homebrew has no Intel bottles) |
+| Node.js | **24.24.0, installed 2026-12-10** (nodejs.org installer) | Angular 22 requires **≥ 24.15** (or 22.22.3+) | done |
 | Angular CLI | 19.2 global | none global: the project pins its own CLI | nothing; `npx ng` uses the project's version |
-| Keycloak | 26.2.5 | 26.x (26.8.x recommended, D6) | optional upgrade |
+| Keycloak | 26.2.5, shared with other projects | 26.x | none: stays 26.2.5 (D6). Only `rollingstone-*` realms and the provisioner client in `master` are added |
 | Passkey | — | privileged roles (tenant administrator) need WebAuthn | Touch ID or iCloud Keychain in Chrome or Safari; works on `localhost` |
 
 **Ports** (README "Local ports" table gets these rows):
@@ -257,3 +269,4 @@ Every service gets:
 |---|---|
 | 2026-12-10 | Created. Proposed for approval with decisions D1–D7. |
 | 2026-12-10 | DEV-13: RabbitMQ replaces Kafka (deltas, entry conditions, ports, §2.1, §2.2, §5, AC11, build order). The policy-engine ADR in D2 is renumbered ADR-0006, since ADR-0005 now records the broker design. Node and RabbitMQ installs avoid Homebrew (Intel Mac). |
+| 2026-12-10 | Approved. Decisions D1–D7 recorded in §0 (D6: Keycloak stays 26.2.5). Node 24.24.0 installed. |

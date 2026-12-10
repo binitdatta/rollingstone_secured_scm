@@ -34,8 +34,11 @@
   per-tenant bindings are possible without changing publishers (C10, FEDRAMP §8).
 - **A retained stream per context:** `rollingstone.<context>.events.stream`, bound with `#`. It is the replay log:
   a consumer rebuilds a projection by reading it from the first offset (WMS §17 "controlled replay"). Retention is
-  7 days for transactional events. RabbitMQ has no log compaction, so each reference-data context (tenant, access,
-  facility, master data) chooses unlimited retention or a snapshot API when it arrives (Phase 3a, D1).
+  7 days for transactional events. RabbitMQ has no log compaction, so the reference-data contexts (tenant, access,
+  facility, master data) keep their streams **without an age limit** (decided 2026-12-10, Phase 3a D1): their events
+  are full-state "changed" events (WMS §17 revision R6), and a new consumer replays the stream from the first offset.
+  **Production:** once a stream's size makes a full replay slow, its owner adds a snapshot API and a size limit
+  through an amendment to this ADR.
 - **Consumer queues** (from Phase 3a): one quorum queue per consuming service and context,
   `rollingstone.<context>.events.<consumer>`, with:
   - `x-single-active-consumer: true`, so one instance consumes at a time and per-aggregate order is kept;
@@ -91,3 +94,10 @@ choice between the consistent-hash exchange and super streams (both partition by
   - Credentials come from the secret manager, with x509 client certificates as an option.
   - There is no standing administrator: access is break-glass with JIT approval, and audited.
   - Quorum queues and streams run on three nodes.
+
+## Revision log
+
+| Date | Change |
+|---|---|
+| 2026-12-10 | Accepted. |
+| 2026-12-10 | Section 3: reference-data streams keep events without an age limit (Phase 3a decision D1; WMS §17 revision R6). |
