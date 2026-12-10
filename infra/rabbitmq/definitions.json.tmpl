@@ -1,0 +1,44 @@
+{
+  "rabbit_version": "4.4.1",
+  "vhosts": [
+    { "name": "rollingstone", "description": "Business events (WMS §17)" },
+    { "name": "rollingstone-audit", "description": "Audit events only (FEDRAMP §10): never shared with business events" }
+  ],
+  "users": [
+    { "name": "rollingstone-broker-admin", "password": "@@RABBITMQ_ADMIN_PASSWORD@@", "tags": ["administrator"] },
+    { "name": "rollingstone-inventory-service", "password": "@@RABBITMQ_INVENTORY_PASSWORD@@", "tags": [] }
+  ],
+  "permissions": [
+    { "user": "rollingstone-broker-admin", "vhost": "rollingstone", "configure": ".*", "write": ".*", "read": ".*" },
+    { "user": "rollingstone-broker-admin", "vhost": "rollingstone-audit", "configure": ".*", "write": ".*", "read": ".*" },
+    { "user": "rollingstone-inventory-service", "vhost": "rollingstone",
+      "configure": "^$", "write": "^rollingstone\\.inventory\\.events$", "read": "^$" },
+    { "user": "rollingstone-inventory-service", "vhost": "rollingstone-audit",
+      "configure": "^$", "write": "^rollingstone\\.audit$", "read": "^$" }
+  ],
+  "exchanges": [
+    { "name": "rollingstone.inventory.events", "vhost": "rollingstone", "type": "topic",
+      "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "rollingstone.audit", "vhost": "rollingstone-audit", "type": "topic",
+      "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "rollingstone.audit.dead-letter", "vhost": "rollingstone-audit", "type": "fanout",
+      "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+  ],
+  "queues": [
+    { "name": "rollingstone.inventory.events.stream", "vhost": "rollingstone", "durable": true, "auto_delete": false,
+      "arguments": { "x-queue-type": "stream", "x-max-age": "7D" } },
+    { "name": "rollingstone.audit.archive", "vhost": "rollingstone-audit", "durable": true, "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 20, "x-overflow": "reject-publish",
+                     "x-dead-letter-exchange": "rollingstone.audit.dead-letter", "x-dead-letter-strategy": "at-least-once" } },
+    { "name": "rollingstone.audit.dead", "vhost": "rollingstone-audit", "durable": true, "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" } }
+  ],
+  "bindings": [
+    { "source": "rollingstone.inventory.events", "vhost": "rollingstone", "destination": "rollingstone.inventory.events.stream",
+      "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "rollingstone.audit", "vhost": "rollingstone-audit", "destination": "rollingstone.audit.archive",
+      "destination_type": "queue", "routing_key": "#", "arguments": {} },
+    { "source": "rollingstone.audit.dead-letter", "vhost": "rollingstone-audit", "destination": "rollingstone.audit.dead",
+      "destination_type": "queue", "routing_key": "", "arguments": {} }
+  ]
+}

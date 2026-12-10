@@ -2,7 +2,7 @@ package com.rollingstone.audit.fixture;
 
 import com.rollingstone.audit.relay.AuditEventPublisher;
 
-/** Wraps the real Kafka publisher so a test can simulate a broker outage. */
+/** Wraps the real RabbitMQ publisher so a test can simulate a broker outage. */
 public class SwitchablePublisher implements AuditEventPublisher {
 
     private final AuditEventPublisher delegate;

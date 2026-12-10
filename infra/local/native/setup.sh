@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rollingstone on a developer's own MySQL 8 and standalone Keycloak 26, without Docker: an alternative to the
+# Rollingstone on a developer's own MySQL 8, standalone Keycloak 26 and RabbitMQ 4, without Docker: an alternative to the
 # Docker Compose stack (infra/local/compose.yaml), which stays the reference local stack (ADR-0001 §6).
 # Integration tests are unaffected: they still use Testcontainers with the digest-pinned images.
 #
@@ -7,8 +7,9 @@
 #   prepare   generate passwords, workload keys and rendered realms (bootstrap.sh; git-ignored files only)
 #   mysql     create the rollingstone_inventory schema and its two least-privilege users (asks for the admin password)
 #   keycloak  import the rollingstone-tenant-a and rollingstone-tenant-b realms with kcadm.sh (asks for the admin password)
+#   rabbitmq  import the broker topology, users and permissions with rabbitmqctl (infra/rabbitmq; ADR-0005)
 #   env       write infra/local/.env.native for running the service with the "local" profile
-#   check     connect as the runtime user over TLS and fetch a workload token from each realm
+#   check     connect as the runtime user over TLS, fetch a workload token from each realm, list the broker permissions
 #
 # Settings (environment variables, with defaults):
 #   ROLLINGSTONE_MYSQL_HOST=127.0.0.1  ROLLINGSTONE_MYSQL_PORT=3306  ROLLINGSTONE_MYSQL_ADMIN=root
@@ -19,13 +20,16 @@
 #   ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096 for Keycloak releases that reject the template's RSA 3072 realm key (26.2.x
 #     answers HTTP 500); only 4096 is accepted here, so the key never drops below the template's strength
 #   ROLLINGSTONE_INVENTORY_PORT=8090  ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT=8091 (8080 is Keycloak's)
+#   ROLLINGSTONE_RABBITMQ_HOST=localhost  ROLLINGSTONE_RABBITMQ_PORT=5672
+#   ROLLINGSTONE_RABBITMQCTL=rabbitmqctl on PATH, else /usr/local/sbin/rabbitmqctl (Homebrew on Intel Macs)
 #
 # Admin passwords are typed at the prompts of the mysql client and kcadm.sh, or taken from
 # ROLLINGSTONE_MYSQL_ADMIN_PASSWORD and ROLLINGSTONE_KEYCLOAK_ADMIN_PASSWORD if set (for non-interactive use). They are
 # never written to a file. POC (ADR-0001): synthetic data and locally generated secrets only. Production: managed database and
 # Keycloak per DEV-03 and DEV-07, secrets from a secret manager with workload identity (FEDRAMP §9).
 #
-# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03, DEV-04, DEV-12; FEDRAMP §9
+# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03, DEV-04, DEV-12, DEV-13; ADR-0005;
+# FEDRAMP §9
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -42,6 +46,9 @@ KEYCLOAK_URL="${ROLLINGSTONE_KEYCLOAK_URL:-http://localhost:8080}"
 KEYCLOAK_ADMIN="${ROLLINGSTONE_KEYCLOAK_ADMIN:-admin}"
 SERVICE_PORT="${ROLLINGSTONE_INVENTORY_PORT:-8090}"
 MANAGEMENT_PORT="${ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT:-8091}"
+RABBITMQ_HOST="${ROLLINGSTONE_RABBITMQ_HOST:-localhost}"
+RABBITMQ_PORT="${ROLLINGSTONE_RABBITMQ_PORT:-5672}"
+RABBITMQCTL="${ROLLINGSTONE_RABBITMQCTL:-$(command -v rabbitmqctl || echo /usr/local/sbin/rabbitmqctl)}"
 
 die() { echo "native setup: $*" >&2; exit 1; }
 generated() { grep "^$2=" "$1" | head -1 | cut -d= -f2-; }
@@ -120,6 +127,21 @@ PY
   done
 }
 
+rabbitmq_step() {
+  [ -x "$RABBITMQCTL" ] || die "rabbitmqctl not found; set ROLLINGSTONE_RABBITMQCTL"
+  [ -f "$GEN/rabbitmq/definitions.json" ] || die "run the prepare step first"
+  # Importing merges: existing vhosts, users and queues are kept, and the Rollingstone users get the generated
+  # passwords. Run it again after the prepare step regenerates them.
+  echo "rabbitmq: importing infra/rabbitmq topology into the broker managed by $RABBITMQCTL"
+  "$RABBITMQCTL" import_definitions "$GEN/rabbitmq/definitions.json"
+  echo "rabbitmq: vhosts rollingstone and rollingstone-audit, users rollingstone-broker-admin and"
+  echo "          rollingstone-inventory-service (write to its own exchanges only) are ready"
+  if "$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}' | grep -qx guest; then
+    echo "rabbitmq: note: your broker still has the 'guest' user. RabbitMQ allows it from localhost only; Rollingstone"
+    echo "          never uses it. Delete it with: $RABBITMQCTL delete_user guest"
+  fi
+}
+
 env_step() {
   [ -f "$GEN/mysql.env" ] || die "run the prepare step first"
   umask 077
@@ -135,6 +157,10 @@ ROLLINGSTONE_KEYCLOAK_URL='$KEYCLOAK_URL'
 ROLLINGSTONE_KEYS_DIR='$GEN/keys'
 ROLLINGSTONE_INVENTORY_PORT='$SERVICE_PORT'
 ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT='$MANAGEMENT_PORT'
+ROLLINGSTONE_RABBITMQ_HOST='$RABBITMQ_HOST'
+ROLLINGSTONE_RABBITMQ_PORT='$RABBITMQ_PORT'
+ROLLINGSTONE_RABBITMQ_USERNAME='rollingstone-inventory-service'
+ROLLINGSTONE_RABBITMQ_PASSWORD='$(generated "$GEN/rabbitmq.env" RABBITMQ_INVENTORY_PASSWORD)'
 SPRING_PROFILES_ACTIVE='local'
 ENV
   # The same settings as a properties file, imported by the service's "local" profile when it starts from the
@@ -160,14 +186,19 @@ check_step() {
       return 1
     fi
   done
+  if [ -x "$RABBITMQCTL" ]; then
+    echo "check: broker permissions of rollingstone-inventory-service (vhost, configure, write, read)"
+    "$RABBITMQCTL" list_user_permissions rollingstone-inventory-service --silent
+  fi
 }
 
 case "${1:-all}" in
   prepare) prepare ;;
   mysql) mysql_step ;;
   keycloak) keycloak_step ;;
+  rabbitmq) rabbitmq_step ;;
   env) env_step ;;
   check) check_step ;;
-  all) prepare; mysql_step; keycloak_step; env_step; check_step ;;
-  *) die "unknown step '$1' (prepare | mysql | keycloak | env | check | all)" ;;
+  all) prepare; mysql_step; keycloak_step; rabbitmq_step; env_step; check_step ;;
+  *) die "unknown step '$1' (prepare | mysql | keycloak | rabbitmq | env | check | all)" ;;
 esac

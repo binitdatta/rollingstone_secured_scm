@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
-import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.boot.amqp.autoconfigure.RabbitProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -23,7 +23,7 @@ import com.rollingstone.audit.relay.AuditEventPublisher;
 import com.rollingstone.audit.relay.AuditHealthIndicator;
 import com.rollingstone.audit.relay.AuditOutboxRelay;
 import com.rollingstone.audit.relay.AuditOutboxStore;
-import com.rollingstone.audit.relay.KafkaAuditEventPublisher;
+import com.rollingstone.audit.relay.RabbitAuditEventPublisher;
 import com.rollingstone.security.config.RollingstoneSecurityProperties;
 import com.rollingstone.security.token.TrustedIssuerRegistry;
 
@@ -40,7 +40,7 @@ import com.rollingstone.security.token.TrustedIssuerRegistry;
         "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration",
         "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",
         "org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration",
-        "org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration" },
+        "org.springframework.boot.amqp.autoconfigure.RabbitAutoConfiguration" },
         after = DataSourceTransactionManagerAutoConfiguration.class)
 @ConditionalOnBean(DataSource.class)
 @EnableAspectJAutoProxy
@@ -93,8 +93,12 @@ public class AuditAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    AuditEventPublisher kafkaAuditEventPublisher(KafkaProperties kafka, AuditProperties properties) {
-        return new KafkaAuditEventPublisher(kafka.buildProducerProperties(), properties.getPublishTimeout());
+    AuditEventPublisher rabbitAuditEventPublisher(RabbitProperties rabbit, AuditProperties properties,
+            RollingstoneSecurityProperties security) {
+        // Same broker and credentials as the service's business events, but the audit-only virtual host (ADR-0005).
+        return new RabbitAuditEventPublisher(new RabbitAuditEventPublisher.BrokerAddress(rabbit.determineHost(),
+                rabbit.determinePort(), rabbit.determineUsername(), rabbit.determinePassword(), properties.getVirtualHost()),
+                security.getServiceName(), properties.getPublishTimeout());
     }
 
     @Bean

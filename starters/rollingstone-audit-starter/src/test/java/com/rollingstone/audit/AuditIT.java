@@ -11,20 +11,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-import java.util.Properties;
 import java.util.UUID;
 
-import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.consumer.KafkaConsumer;
-import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
+import org.springframework.boot.amqp.autoconfigure.RabbitProperties;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalManagementPort;
@@ -40,15 +35,20 @@ import tools.jackson.databind.json.JsonMapper;
 import com.rollingstone.audit.fixture.AuditFixtureApplication;
 import com.rollingstone.audit.fixture.SwitchablePublisher;
 import com.rollingstone.audit.relay.AuditOutboxRelay;
-import com.rollingstone.audit.relay.KafkaAuditEventPublisher;
-import com.rollingstone.test.containers.RollingstoneKafka;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.GetResponse;
+
+import com.rollingstone.audit.relay.RabbitAuditEventPublisher;
+import com.rollingstone.test.containers.RollingstoneRabbitMq;
 import com.rollingstone.test.containers.RollingstoneMySql;
 import com.rollingstone.test.logscan.LogLeakCheckExtension;
 import com.rollingstone.test.tokens.TestIssuer;
 
 /**
- * Phase 2 AC7 at the starter level, against MySQL 8.4 (TLS) and Kafka: audit in the same transaction, 401/403
- * auditing, relay to {@code rollingstone.audit.v1}, failure alerting (health DOWN and
+ * Phase 2 AC7 at the starter level, against MySQL 8.4 (TLS) and RabbitMQ (ADR-0005): audit in the same transaction,
+ * 401/403 auditing, relay to the {@code rollingstone.audit} exchange of the audit-only vhost with publisher confirms,
+ * failure alerting (health DOWN and
  * {@code rollingstone_audit_relay_failures_total}) and no tokens or secrets in log output.
  */
 @SpringBootTest(classes = { AuditFixtureApplication.class, AuditIT.Publisher.class },
@@ -74,7 +74,12 @@ class AuditIT {
         registry.add("spring.datasource.username", owner::username);
         registry.add("spring.datasource.password", owner::password);
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "none");
-        registry.add("spring.kafka.bootstrap-servers", RollingstoneKafka::bootstrapServers);
+        // A least-privilege publisher from infra/rabbitmq/definitions.json.tmpl: it may write to the audit exchange only.
+        registry.add("spring.rabbitmq.host", RollingstoneRabbitMq::host);
+        registry.add("spring.rabbitmq.port", RollingstoneRabbitMq::port);
+        registry.add("spring.rabbitmq.username", () -> "rollingstone-inventory-service");
+        registry.add("spring.rabbitmq.password", () -> RollingstoneRabbitMq.password("RABBITMQ_INVENTORY_PASSWORD"));
+        registry.add("spring.rabbitmq.virtual-host", () -> RollingstoneRabbitMq.BUSINESS_VHOST);
         registry.add("rollingstone.security.service-name", () -> AUDIENCE);
         registry.add("rollingstone.security.audience", () -> AUDIENCE);
         registry.add("rollingstone.security.trusted-issuers[0].tenant-key", TENANT_A::tenantKey);
@@ -88,8 +93,9 @@ class AuditIT {
     static class Publisher {
 
         @Bean
-        SwitchablePublisher switchablePublisher(KafkaProperties kafka) {
-            return new SwitchablePublisher(new KafkaAuditEventPublisher(kafka.buildProducerProperties(), Duration.ofSeconds(10)));
+        SwitchablePublisher switchablePublisher(RabbitProperties rabbit) {
+            return new SwitchablePublisher(new RabbitAuditEventPublisher(address(rabbit, RollingstoneRabbitMq.AUDIT_VHOST),
+                    AUDIENCE, Duration.ofSeconds(10)));
         }
     }
 
@@ -208,7 +214,7 @@ class AuditIT {
     }
 
     @Test
-    void relayPublishesEveryPendingEventToTheAuditTopic() throws Exception {
+    void relayPublishesEveryPendingEventToTheAuditExchange() throws Exception {
         post("/v1/fixture/counters/zeta", token("inventory.receive"), null);
         post("/v1/fixture/counters/zeta", null, null);
         List<String> ids = jdbc.sql("SELECT event_id FROM audit_outbox").query(String.class).list();
@@ -216,7 +222,34 @@ class AuditIT {
 
         assertThat(relay.relayOnce()).isEqualTo(ids.size());
         assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_outbox WHERE published_at IS NULL").query(Long.class).single()).isZero();
-        assertThat(consumeEventIds(ids.size())).containsAll(ids);
+        List<GetResponse> messages = consumeArchive(ids.size());
+        List<String> consumed = new ArrayList<>();
+        for (GetResponse message : messages) {
+            String eventId = JSON.readTree(new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8))
+                    .get("eventId").asString();
+            consumed.add(eventId);
+            // The broker message carries the event ID and is routed by tenant (ADR-0005).
+            assertThat(message.getProps().getMessageId()).isEqualTo(eventId);
+            assertThat(message.getEnvelope().getRoutingKey()).isIn("tenant-a", "unauthenticated");
+            assertThat(message.getProps().getDeliveryMode()).isEqualTo(2);
+        }
+        assertThat(consumed).containsAll(ids);
+    }
+
+    @Test
+    void aPublishTheBrokerRefusesFailsSoTheEventStaysInTheOutbox(@Autowired RabbitProperties rabbit) {
+        // A real broker refusal, not a simulated one: the business vhost has no audit exchange, so the broker closes
+        // the channel and the publish is not confirmed (ADR-0005 "Publishing").
+        RabbitAuditEventPublisher wrongVhost = new RabbitAuditEventPublisher(
+                address(rabbit, RollingstoneRabbitMq.BUSINESS_VHOST), AUDIENCE, Duration.ofSeconds(5));
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> wrongVhost.publish("tenant-a", UUID.randomUUID().toString(), "{}"))
+                    .isInstanceOf(Exception.class);
+        }
+        finally {
+            wrongVhost.destroy();
+        }
     }
 
     @Test
@@ -289,27 +322,31 @@ class AuditIT {
         return events.get(0);
     }
 
-    private List<String> consumeEventIds(int expected) {
-        Properties properties = new Properties();
-        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, RollingstoneKafka.bootstrapServers());
-        properties.put(ConsumerConfig.GROUP_ID_CONFIG, "audit-it-" + UUID.randomUUID());
-        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-        properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        List<String> ids = new ArrayList<>();
-        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(properties)) {
-            consumer.subscribe(List.of(KafkaAuditEventPublisher.TOPIC));
+    /** Reads the audit archive the way the audit service will (Phase 3b): as a consumer of the quorum queue. */
+    private List<GetResponse> consumeArchive(int expected) throws Exception {
+        List<GetResponse> messages = new ArrayList<>();
+        try (Connection connection = RollingstoneRabbitMq.adminConnectionFactory(RollingstoneRabbitMq.AUDIT_VHOST)
+                .newConnection(); Channel channel = connection.createChannel()) {
             long deadline = System.currentTimeMillis() + 30_000;
             while (System.currentTimeMillis() < deadline) {
-                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
-                    ids.add(JSON.readTree(record.value()).get("eventId").asString());
+                GetResponse message = channel.basicGet("rollingstone.audit.archive", true);
+                if (message != null) {
+                    messages.add(message);
                 }
-                if (ids.size() >= expected && ids.size() >= countPublished()) {
+                else if (messages.size() >= expected && messages.size() >= countPublished()) {
                     break;
+                }
+                else {
+                    Thread.sleep(100);
                 }
             }
         }
-        return ids;
+        return messages;
+    }
+
+    private static RabbitAuditEventPublisher.BrokerAddress address(RabbitProperties rabbit, String vhost) {
+        return new RabbitAuditEventPublisher.BrokerAddress(rabbit.determineHost(), rabbit.determinePort(),
+                rabbit.determineUsername(), rabbit.determinePassword(), vhost);
     }
 
     private long countPublished() {

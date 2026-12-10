@@ -1,14 +1,14 @@
 # Rollingstone local stack: MySQL 8.4 and Keycloak 26 with the tenant realms imported.
 # Run infra/local/bootstrap.sh once, then: docker compose -f infra/local/compose.yaml up -d
 # Images are pinned by digest in infra/images.env (copied into the git-ignored infra/local/.env by bootstrap.sh);
-# Testcontainers uses the same pins. Kafka is not part of the local stack: tests start it.
+# Testcontainers uses the same pins: MySQL, Keycloak and RabbitMQ.
 # Ports bind to 127.0.0.1 only. Synthetic data only (ADR-0001).
 #
 # POC: Keycloak runs start-dev in non-FIPS mode over HTTP on localhost (ADR-0001; G21).
 # Production: FIPS strict mode on FIPS-enabled hosts, TLS everywhere, a separate federal deployment with its own
 # database, keys, logs and backups (DEV-03, DEV-07).
 #
-# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03; FEDRAMP §9
+# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03, DEV-13; ADR-0005; FEDRAMP §9
 name: rollingstone
 
 services:
@@ -66,5 +66,24 @@ services:
       retries: 60
       start_period: 30s
 
+  rabbitmq:
+    # Topology, users and permissions come from infra/rabbitmq/definitions.json.tmpl, rendered by bootstrap.sh and
+    # loaded at boot; loading definitions means no "guest" user and no "/" vhost are created (ADR-0005; DEV-13).
+    image: ${RABBITMQ_IMAGE:?run infra/local/bootstrap.sh first}
+    ports:
+      - "127.0.0.1:${ROLLINGSTONE_RABBITMQ_PORT:-5673}:5672"
+      - "127.0.0.1:${ROLLINGSTONE_RABBITMQ_MANAGEMENT_PORT:-15673}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./.generated/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ../rabbitmq/rollingstone.conf:/etc/rabbitmq/conf.d/20-rollingstone.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+
 volumes:
   mysql-data:
+  rabbitmq-data:

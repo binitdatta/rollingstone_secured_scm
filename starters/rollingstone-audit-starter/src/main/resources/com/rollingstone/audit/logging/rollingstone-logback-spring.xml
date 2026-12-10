@@ -15,7 +15,7 @@
       <charset>UTF-8</charset>
     </encoder>
   </appender>
-  <logger name="org.apache.kafka" level="WARN"/>
+  <logger name="com.rabbitmq" level="WARN"/>
   <logger name="org.testcontainers" level="INFO"/>
   <root level="INFO">
     <appender-ref ref="CONSOLE"/>

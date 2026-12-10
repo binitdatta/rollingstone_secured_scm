@@ -27,8 +27,8 @@ public final class PinnedImages {
         return image("KEYCLOAK_IMAGE");
     }
 
-    public static DockerImageName kafka() {
-        return image("KAFKA_IMAGE").asCompatibleSubstituteFor("apache/kafka");
+    public static DockerImageName rabbitmq() {
+        return image("RABBITMQ_IMAGE");
     }
 
     /** Converts {@code repo:tag@sha256:...} into a digest reference that Testcontainers understands. */

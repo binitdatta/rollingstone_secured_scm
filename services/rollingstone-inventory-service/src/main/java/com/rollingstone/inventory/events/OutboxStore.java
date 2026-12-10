@@ -24,7 +24,7 @@ import com.rollingstone.tenant.TenantScopedSqlAccess;
 public class OutboxStore {
 
     /** A pending outbox row. */
-    public record Pending(long id, String aggregateId, String envelope) {
+    public record Pending(long id, String eventId, String eventType, String aggregateId, String envelope) {
     }
 
     private final JdbcClient jdbc;
@@ -49,12 +49,13 @@ public class OutboxStore {
     /** Locks up to {@code limit} pending events of one tenant; call inside a transaction. */
     public List<Pending> lockPending(TenantPartition partition, int limit) {
         return jdbc.sql("""
-                SELECT id, aggregate_id, envelope FROM outbox
+                SELECT id, event_id, event_type, aggregate_id, envelope FROM outbox
                 WHERE tenant_id = :tenant AND published_at IS NULL
                 ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED""")
                 .param("tenant", partition.tenantIdOrNull())
                 .param("limit", limit)
-                .query((rs, n) -> new Pending(rs.getLong("id"), rs.getString("aggregate_id"), rs.getString("envelope")))
+                .query((rs, n) -> new Pending(rs.getLong("id"), rs.getString("event_id"), rs.getString("event_type"),
+                        rs.getString("aggregate_id"), rs.getString("envelope")))
                 .list();
     }
 

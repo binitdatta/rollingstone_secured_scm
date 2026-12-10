@@ -30,6 +30,9 @@ public class AuditProperties {
     /** Whether this instance runs the relay. */
     private boolean relayEnabled = true;
 
+    /** The broker virtual host that carries audit events only (ADR-0005). */
+    private String virtualHost = "rollingstone-audit";
+
     public Duration getRelayInterval() {
         return relayInterval;
     }
@@ -76,5 +79,13 @@ public class AuditProperties {
 
     public void setRelayEnabled(boolean relayEnabled) {
         this.relayEnabled = relayEnabled;
+    }
+
+    public String getVirtualHost() {
+        return virtualHost;
+    }
+
+    public void setVirtualHost(String virtualHost) {
+        this.virtualHost = virtualHost;
     }
 }

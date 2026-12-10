@@ -70,6 +70,8 @@ never used by a Rollingstone service: it is left for a developer's own Keycloak.
 |---|---|
 | Your own MySQL / Keycloak (native setup) | 3306 / 8080 |
 | Compose MySQL / Keycloak | 3307 / 8180 |
+| Your own RabbitMQ AMQP / console (native setup) | 5672 / 15672 |
+| Compose RabbitMQ AMQP / console | 5673 / 15673 |
 | `rollingstone-inventory-service` API / actuator | 8090 / 8091 |
 | Next services | 8092 / 8093, 8094 / 8095, … (assigned in each phase plan) |
 
@@ -94,20 +96,26 @@ The `local` profile must be given explicitly. A service started without a profil
 deployment can never fall back to local settings such as localhost Keycloak issuers.
 
 Get a workload token with `private_key_jwt` using a key from `infra/local/.generated/keys/<tenant>/` (see
-`KeycloakTokens.clientAssertion` in `rollingstone-tenant-test`). Kafka is not part of the local stack, so the event
-and audit relays are off and events stay in their outboxes. *Production:* relays on, Kafka over TLS (ADR-0003).
+`KeycloakTokens.clientAssertion` in `rollingstone-tenant-test`). RabbitMQ is part of both local stacks, so the event
+and audit relays run as in production: inventory events go to the `rollingstone.inventory.events` exchange, audit
+events to `rollingstone.audit` in the separate `rollingstone-audit` vhost, both confirmed by the broker. Watch them in
+the RabbitMQ console (Compose: http://localhost:15673, user `rollingstone-broker-admin`, password in
+`infra/local/.generated/rabbitmq.env`). Topology and permissions: `infra/rabbitmq/` (ADR-0005; DEV-13).
+*Production:* TLS only, FIPS-validated crypto, credentials from the secret manager.
 
-### Using your own MySQL and Keycloak (no Docker)
+### Using your own MySQL, Keycloak and RabbitMQ (no Docker)
 
-If you already run MySQL 8 and a standalone Keycloak 26 on your machine, `infra/local/native/setup.sh` provisions them
-from the same templates, keys and generated passwords as the Compose stack. Run it in your own terminal: it asks for
-the MySQL and Keycloak admin passwords and never stores them. Integration tests still use Testcontainers (Docker).
+If you already run MySQL 8, a standalone Keycloak 26 and RabbitMQ 4 on your machine, `infra/local/native/setup.sh`
+provisions them from the same templates, keys and generated passwords as the Compose stack. Run it in your own
+terminal: it asks for the MySQL and Keycloak admin passwords and never stores them. RabbitMQ is configured with
+`rabbitmqctl`, which needs no password. Integration tests still use Testcontainers (Docker).
 
 ```bash
 export KEYCLOAK_HOME=/path/to/keycloak-26.x            # the directory containing bin/kcadm.sh
-infra/local/native/setup.sh                            # prepare, mysql, keycloak, env, check
+infra/local/native/setup.sh                            # prepare, mysql, keycloak, rabbitmq, env, check
 # Defaults: MySQL 127.0.0.1:3306 as root, Keycloak http://localhost:8080 as admin; override with
 # ROLLINGSTONE_MYSQL_PORT, ROLLINGSTONE_MYSQL_ADMIN, ROLLINGSTONE_KEYCLOAK_URL, ROLLINGSTONE_KEYCLOAK_ADMIN.
+# RabbitMQ: localhost:5672 through rabbitmqctl; override with ROLLINGSTONE_RABBITMQ_PORT, ROLLINGSTONE_RABBITMQCTL.
 
 SPRING_PROFILES_ACTIVE=local java -jar \
   services/rollingstone-inventory-service/target/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar   # :8090, actuator :8091
@@ -140,7 +148,7 @@ delete the two realms.
    Health: http://localhost:8091/actuator/health. API: http://localhost:8090/v1/inventory/...
 5. **Call it:** `TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)`, then curl as above.
 6. **Tests:** unit tests run from the IDE as usual. The `*IT` classes need Docker running (Testcontainers starts
-   MySQL 8.4, Keycloak 26.8.2 and Kafka); run them with `./mvnw verify` or from the IDE.
+   MySQL 8.4, Keycloak 26.8.2 and RabbitMQ 4.4.1); run them with `./mvnw verify` or from the IDE.
 
 The IDE runs with dependency jars from `~/.m2`, so BC-FIPS passes its self-check there too.
 

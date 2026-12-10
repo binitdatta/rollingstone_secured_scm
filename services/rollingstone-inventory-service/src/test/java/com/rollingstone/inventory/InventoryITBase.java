@@ -22,7 +22,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import com.rollingstone.test.containers.RollingstoneKafka;
+import com.rollingstone.test.containers.RollingstoneRabbitMq;
 import com.rollingstone.test.containers.RollingstoneKeycloak;
 import com.rollingstone.test.containers.RollingstoneMySql;
 import com.rollingstone.test.logscan.LogLeakCheckExtension;
@@ -31,7 +31,8 @@ import com.rollingstone.test.tokens.KeycloakTokens;
 /**
  * Shared setup for the inventory service integration tests: MySQL 8.4 over TLS with the least-privilege users from
  * {@code infra/local/mysql/rollingstone-users.sql.tmpl} (Flyway as the migration user, the service as the DML-only
- * runtime user), Keycloak 26 with both tenant realms, and Kafka. Every subclass shares one application context.
+ * runtime user), Keycloak 26 with both tenant realms, and RabbitMQ with the topology and least-privilege users of
+ * {@code infra/rabbitmq/definitions.json.tmpl} (ADR-0005). Every subclass shares one application context.
  * The audit relay runs as in production; the domain-event relay is triggered by the tests.
  */
 @SpringBootTest(classes = RollingstoneInventoryServiceApplication.class,
@@ -60,7 +61,10 @@ abstract class InventoryITBase {
         registry.add("spring.flyway.url", () -> RollingstoneMySql.jdbcUrl("rollingstone_inventory"));
         registry.add("spring.flyway.user", () -> "rs_inventory_migrator");
         registry.add("spring.flyway.password", () -> DB.get("INVENTORY_MIGRATOR_PASSWORD"));
-        registry.add("spring.kafka.bootstrap-servers", RollingstoneKafka::bootstrapServers);
+        registry.add("spring.rabbitmq.host", RollingstoneRabbitMq::host);
+        registry.add("spring.rabbitmq.port", RollingstoneRabbitMq::port);
+        registry.add("spring.rabbitmq.username", () -> "rollingstone-inventory-service");
+        registry.add("spring.rabbitmq.password", () -> RollingstoneRabbitMq.password("RABBITMQ_INVENTORY_PASSWORD"));
         registry.add("rollingstone.security.trusted-issuers[0].tenant-key", () -> "tenant-a");
         registry.add("rollingstone.security.trusted-issuers[0].issuer-uri", () -> RollingstoneKeycloak.issuer("tenant-a"));
         registry.add("rollingstone.security.trusted-issuers[1].tenant-key", () -> "tenant-b");

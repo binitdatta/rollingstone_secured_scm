@@ -127,7 +127,7 @@ jobs:
           retention-days: 14
 
   integration:
-    name: integration (MySQL 8.4, Keycloak 26, Kafka; cross-tenant; log scan)
+    name: integration (MySQL 8.4, Keycloak 26, RabbitMQ 4.4; cross-tenant; log scan)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45

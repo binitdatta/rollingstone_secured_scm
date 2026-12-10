@@ -2,31 +2,36 @@ package com.rollingstone.inventory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
-import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
-import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.consumer.KafkaConsumer;
-import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+
+import com.rabbitmq.client.AMQP;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.DefaultConsumer;
+import com.rabbitmq.client.Envelope;
 
 import tools.jackson.databind.JsonNode;
 
 import com.rollingstone.inventory.events.InventoryOutboxRelay;
-import com.rollingstone.test.containers.RollingstoneKafka;
+import com.rollingstone.test.containers.RollingstoneRabbitMq;
 
 /**
- * AC8: domain events leave through the transactional outbox with the WMS §17 envelope, keyed by aggregate, at least
- * once; an idempotent consumer applies a redelivered event once. WMS §17 "Event envelope", "Reliability"; ADR-0003.
+ * AC8: domain events leave through the transactional outbox with the WMS §17 envelope, at least once, confirmed by
+ * the broker; an idempotent consumer applies a redelivered event once. The test reads the retained stream
+ * {@code rollingstone.inventory.events.stream} from its first offset, the way a consumer rebuilds a projection
+ * (WMS §17 "controlled replay"). WMS §17 "Event envelope", "Reliability"; ADR-0005; DEV-13.
  */
 class DomainEventsIT extends InventoryITBase {
 
@@ -54,11 +59,13 @@ class DomainEventsIT extends InventoryITBase {
         String reservationId = json(reserve("tenant-a", balanceId, 5, false)).get("id").asString();
         relay.relayOnce();
 
-        List<ConsumerRecord<String, String>> records = consume(record -> record.value().contains(reservationId), 1);
-        ConsumerRecord<String, String> allocated = records.stream().filter(r -> r.value().contains(reservationId))
-                .findFirst().orElseThrow();
-        assertThat(allocated.key()).isEqualTo(reservationId);
-        JsonNode envelope = JSON.readTree(allocated.value());
+        StreamMessage allocated = consume(message -> message.body().contains(reservationId), 1).get(0);
+        assertThat(allocated.routingKey()).isEqualTo("tenant-a.InventoryAllocated");
+        assertThat(allocated.properties().getType()).isEqualTo("InventoryAllocated");
+        assertThat(allocated.properties().getDeliveryMode()).isEqualTo(2);
+        assertThat(header(allocated, "aggregate_id")).isEqualTo(reservationId);
+        JsonNode envelope = JSON.readTree(allocated.body());
+        assertThat(allocated.properties().getMessageId()).isEqualTo(envelope.get("eventId").asString());
         assertThat(envelope.get("eventType").asString()).isEqualTo("InventoryAllocated");
         assertThat(envelope.get("schemaVersion").asInt()).isEqualTo(1);
         assertThat(envelope.get("tenant").asString()).isEqualTo("tenant-a");
@@ -80,34 +87,53 @@ class DomainEventsIT extends InventoryITBase {
         jdbc.sql("UPDATE outbox SET published_at = NULL WHERE aggregate_id = ?").param(balanceId).update();
         relay.relayOnce();
 
-        List<ConsumerRecord<String, String>> records = consume(record -> record.key().equals(balanceId), 2);
-        assertThat(records).hasSize(2);
-        assertThat(records).allSatisfy(record -> assertThat(record.key()).isEqualTo(balanceId));
+        List<StreamMessage> messages = consume(
+                message -> balanceId.equals(header(message, "aggregate_id")), 2);
+        assertThat(messages).hasSize(2);
+        assertThat(messages).allSatisfy(message -> assertThat(message.routingKey()).isEqualTo("tenant-b.InventoryReceived"));
+        assertThat(messages.get(0).properties().getMessageId()).isEqualTo(messages.get(1).properties().getMessageId());
         IdempotentConsumerStub consumer = new IdempotentConsumerStub();
-        records.forEach(record -> consumer.accept(JSON.readTree(record.value())));
+        messages.forEach(message -> consumer.accept(JSON.readTree(message.body())));
         assertThat(consumer.processed).hasSize(1);
         assertThat(consumer.onHandByBalance).containsEntry(balanceId, 12L);
     }
 
-    private List<ConsumerRecord<String, String>> consume(java.util.function.Predicate<ConsumerRecord<String, String>> match,
-            int expected) {
-        Properties properties = new Properties();
-        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, RollingstoneKafka.bootstrapServers());
-        properties.put(ConsumerConfig.GROUP_ID_CONFIG, "inventory-it-" + UUID.randomUUID());
-        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-        properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        List<ConsumerRecord<String, String>> matched = new ArrayList<>();
-        try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(properties)) {
-            consumer.subscribe(List.of(InventoryOutboxRelay.TOPIC));
+    record StreamMessage(String routingKey, AMQP.BasicProperties properties, String body) {
+    }
+
+    /** A header as text; other tests also publish to this stream, some without headers. */
+    private static String header(StreamMessage message, String name) {
+        Map<String, Object> headers = message.properties().getHeaders();
+        return headers == null || headers.get(name) == null ? null : headers.get(name).toString();
+    }
+
+    /** Reads the stream from its first offset until {@code expected} messages match, or 30 seconds pass. */
+    private List<StreamMessage> consume(Predicate<StreamMessage> match, int expected) {
+        LinkedBlockingQueue<StreamMessage> received = new LinkedBlockingQueue<>();
+        List<StreamMessage> matched = new ArrayList<>();
+        try (Connection connection = RollingstoneRabbitMq.adminConnectionFactory(RollingstoneRabbitMq.BUSINESS_VHOST)
+                .newConnection(); Channel channel = connection.createChannel()) {
+            channel.basicQos(500); // streams require a prefetch limit and manual acknowledgement
+            channel.basicConsume("rollingstone.inventory.events.stream", false, Map.of("x-stream-offset", "first"),
+                    new DefaultConsumer(channel) {
+                        @Override
+                        public void handleDelivery(String tag, Envelope envelope, AMQP.BasicProperties properties,
+                                byte[] body) throws java.io.IOException {
+                            received.add(new StreamMessage(envelope.getRoutingKey(), properties,
+                                    new String(body, StandardCharsets.UTF_8)));
+                            getChannel().basicAck(envelope.getDeliveryTag(), false);
+                        }
+                    });
             long deadline = System.currentTimeMillis() + 30_000;
             while (System.currentTimeMillis() < deadline && matched.size() < expected) {
-                for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
-                    if (match.test(record)) {
-                        matched.add(record);
-                    }
+                StreamMessage message = received.poll(500, TimeUnit.MILLISECONDS);
+                if (message != null && match.test(message)) {
+                    matched.add(message);
                 }
             }
+        }
+        catch (Exception ex) {
+            throw new IllegalStateException("Cannot read the inventory event stream", ex);
         }
         return matched;
     }

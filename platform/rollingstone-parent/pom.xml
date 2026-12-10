@@ -101,6 +101,9 @@
           <version>${surefire.version}</version>
           <configuration>
             <argLine>${rollingstone.test.argLine}</argLine>
+            <!-- Test the compiled classes, not the packaged jar: Failsafe prefers the jar when one exists, and a Spring Boot
+                 jar keeps its classes under BOOT-INF/classes, where the test JVM cannot load them. -->
+            <classesDirectory>${project.build.outputDirectory}</classesDirectory>
             <includes>
               <include>**/*IT.java</include>
             </includes>
