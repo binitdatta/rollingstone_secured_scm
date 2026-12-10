@@ -134,8 +134,18 @@ rabbitmq_step() {
   # passwords. Run it again after the prepare step regenerates them.
   echo "rabbitmq: importing infra/rabbitmq topology into the broker managed by $RABBITMQCTL"
   "$RABBITMQCTL" import_definitions "$GEN/rabbitmq/definitions.json"
-  echo "rabbitmq: vhosts rollingstone and rollingstone-audit, users rollingstone-broker-admin and"
-  echo "          rollingstone-inventory-service (write to its own exchanges only) are ready"
+  # The import runs asynchronously in the broker: wait until the topology and permissions are really there.
+  local tries=0
+  until "$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null | grep -qx rollingstone.audit.archive \
+      && "$RABBITMQCTL" list_queues -p rollingstone name --silent 2>/dev/null | grep -qx rollingstone.inventory.events.stream \
+      && "$RABBITMQCTL" list_user_permissions rollingstone-inventory-service --silent 2>/dev/null \
+           | grep -q '^rollingstone[[:space:]]'; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] || die "the import did not complete within 30 seconds; check the RabbitMQ log"
+    sleep 1
+  done
+  echo "rabbitmq: verified: vhosts rollingstone and rollingstone-audit, the inventory event stream, the audit archive,"
+  echo "          and user rollingstone-inventory-service (write to its own exchanges only)"
   if "$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}' | grep -qx guest; then
     echo "rabbitmq: note: your broker still has the 'guest' user. RabbitMQ allows it from localhost only; Rollingstone"
     echo "          never uses it. Delete it with: $RABBITMQCTL delete_user guest"
