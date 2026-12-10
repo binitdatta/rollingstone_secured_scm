@@ -17,7 +17,9 @@ public class RejectedEvent extends AmqpRejectAndDontRequeueException {
         MALFORMED_ENVELOPE("malformed-envelope"),
         ENVELOPE_MISMATCH("envelope-mismatch"),
         TENANT_MISMATCH("tenant-mismatch"),
-        UNKNOWN_TENANT("unknown-tenant");
+        UNKNOWN_TENANT("unknown-tenant"),
+        /** A tenant event naming an issuer other than the tenant's own realm on the configured Keycloak (DEV-03). */
+        UNEXPECTED_ISSUER("unexpected-issuer");
 
         private final String code;
 

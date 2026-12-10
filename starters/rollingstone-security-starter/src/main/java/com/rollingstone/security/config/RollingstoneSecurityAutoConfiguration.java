@@ -2,6 +2,7 @@ package com.rollingstone.security.config;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 import jakarta.servlet.DispatcherType;
@@ -37,6 +38,9 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -62,7 +66,7 @@ import com.rollingstone.security.web.RollingstoneProblemHandler;
  * The mandatory Rollingstone resource-server configuration: multi-issuer JWT validation, deny by default, method
  * security, sanitized errors, explicit CORS, security headers, stateless sessions and a private management port.
  *
- * <p>Implements: DEV-03, DEV-05; FEDRAMP §5 "Token validation", "Authorization", "Web/API hardening";
+ * <p>Implements: DEV-03, DEV-05, DEV-12; FEDRAMP §5 "Token validation", "Authorization", "Web/API hardening";
  * docs/plan/PHASE-2-FOUNDATION.md §2.1.
  */
 @AutoConfiguration(before = { ServletWebSecurityAutoConfiguration.class, ManagementWebSecurityAutoConfiguration.class,
@@ -111,7 +115,17 @@ public class RollingstoneSecurityAutoConfiguration {
                     properties.getClockSkew()));
             return decoder;
         };
-        return new RollingstoneAuthenticationManagerResolver(registry, decoders, properties.isRequireDpop());
+        Optional<TrustedIssuer> platform = Optional.ofNullable(properties.getPlatformIssuerUri())
+                .filter(uri -> !uri.isBlank()).map(TrustedIssuer::platform);
+        return new RollingstoneAuthenticationManagerResolver(registry, decoders, properties.isRequireDpop(), platform,
+                platformRequests(properties));
+    }
+
+    /** DEV-12 point 2: the endpoints that accept the platform issuer, and only it. */
+    static RequestMatcher platformRequests(RollingstoneSecurityProperties properties) {
+        List<RequestMatcher> matchers = properties.getPlatformPaths().stream()
+                .map(path -> (RequestMatcher) PathPatternRequestMatcher.withDefaults().matcher(path)).toList();
+        return matchers.isEmpty() ? request -> false : new OrRequestMatcher(matchers);
     }
 
     @Bean

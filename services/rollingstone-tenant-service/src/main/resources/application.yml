@@ -1,0 +1,60 @@
+# rollingstone-tenant-service. Secrets and endpoints come from the environment (FEDRAMP §9): locally from the file
+# written by infra/local/native/setup.sh (or infra/local/.env.local); in production from the secret manager with
+# workload identity.
+# Implements: docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.2, §3.1; DEV-02 control 4, DEV-03, DEV-12, DEV-13; FEDRAMP §9
+spring:
+  application:
+    name: rollingstone-tenant-service
+  datasource:
+    # Runtime user: DML on rollingstone_tenant only (DEV-02 control 4). TLS is required by the server.
+    url: ${ROLLINGSTONE_TENANT_DB_URL}
+    username: ${ROLLINGSTONE_TENANT_DB_USERNAME}
+    password: ${ROLLINGSTONE_TENANT_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+  flyway:
+    url: ${ROLLINGSTONE_TENANT_DB_URL}
+    user: ${ROLLINGSTONE_TENANT_MIGRATION_USERNAME}
+    password: ${ROLLINGSTONE_TENANT_MIGRATION_PASSWORD}
+    locations: classpath:db/migration
+  rabbitmq:
+    host: ${ROLLINGSTONE_RABBITMQ_HOST:localhost}
+    port: ${ROLLINGSTONE_RABBITMQ_PORT:5672}
+    username: ${ROLLINGSTONE_RABBITMQ_USERNAME:rollingstone-tenant-service}
+    password: ${ROLLINGSTONE_RABBITMQ_PASSWORD}
+    virtual-host: rollingstone
+
+# Local port plan in README.md "Local ports".
+server:
+  port: ${ROLLINGSTONE_TENANT_PORT:8092}
+management:
+  server:
+    port: ${ROLLINGSTONE_TENANT_MANAGEMENT_PORT:8093}
+
+rollingstone:
+  security:
+    service-name: rollingstone-tenant-service
+    audience: rollingstone-tenant-service
+    policy-version: tenant-v1
+    keycloak-url: ${ROLLINGSTONE_KEYCLOAK_URL}
+    # DEV-12 point 2: the platform realm, trusted on /v1/platform/** only.
+    platform-issuer-uri: ${ROLLINGSTONE_KEYCLOAK_URL}/realms/rollingstone-platform
+    client:
+      # One key per service (D7): it signs the provisioner's and the workload client's assertions, and its public
+      # half is served at /actuator/jwks on the management port, where Keycloak fetches it.
+      signing-key-location: ${ROLLINGSTONE_TENANT_SIGNING_KEY}
+      key-id: ${ROLLINGSTONE_TENANT_SIGNING_KEY_ID:rollingstone-tenant-service}
+  messaging:
+    context: tenant
+    tenant-registry:
+      enabled: true
+  tenant:
+    realm:
+      web-redirect-uris: ${ROLLINGSTONE_PORTAL_REDIRECT_URIS:http://localhost:4200/*}
+      web-origins: ${ROLLINGSTONE_PORTAL_ORIGINS:http://localhost:4200}
+      rf-redirect-uris: ${ROLLINGSTONE_RF_REDIRECT_URIS:http://localhost:4201/*}
+      service-jwks-urls:
+        tenant: ${ROLLINGSTONE_TENANT_JWKS_URL:http://localhost:8093/actuator/jwks}
+        access: ${ROLLINGSTONE_ACCESS_JWKS_URL:http://localhost:8095/actuator/jwks}
+      # 3072 per the template; 4096 for Keycloak before 26.8 (Phase 3a decision D6).
+      rsa-key-size: ${ROLLINGSTONE_REALM_RSA_KEY_SIZE:3072}

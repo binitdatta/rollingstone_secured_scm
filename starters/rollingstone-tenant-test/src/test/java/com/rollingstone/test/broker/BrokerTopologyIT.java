@@ -26,7 +26,8 @@ import com.rollingstone.test.containers.RollingstoneRabbitMq;
  * <li>it may publish to its own context's exchange (confirmed) and to the audit exchange;</li>
  * <li>it may not publish to another context's exchange, so it cannot impersonate another context (DEV-08);</li>
  * <li>it may not claim another user in the AMQP {@code user_id}, which is what lets consumers trust that property;</li>
- * <li>it may not declare topology or read any stream.</li>
+ * <li>it may not declare topology, nor read any stream but the tenant stream;</li>
+ * <li>it may read the tenant stream, which is how every service builds its trusted-issuer allowlist (§2.2).</li>
  * </ul>
  *
  * <p>Implements: FEDRAMP §8 "Messaging", §12 "Messaging"; CLAUDE.md "Least-privilege service accounts"; ADR-0005 §5;
@@ -108,6 +109,19 @@ class BrokerTopologyIT {
             channel.basicConsume("rollingstone." + otherContext(context) + ".events.stream", false,
                     Map.of("x-stream-offset", "first"), new DefaultConsumer(channel));
         });
+    }
+
+    @ParameterizedTest
+    @MethodSource("contexts")
+    void everyServiceMayReadTheTenantStream(String context) throws Exception {
+        try (Connection connection = as(context, RollingstoneRabbitMq.BUSINESS_VHOST).newConnection()) {
+            Channel channel = connection.createChannel();
+            assertThat(channel.queueDeclarePassive("rollingstone.tenant.events.stream").getMessageCount()).isNotNegative();
+            channel.basicQos(10);
+            String tag = channel.basicConsume("rollingstone.tenant.events.stream", false,
+                    Map.of("x-stream-offset", "first"), new DefaultConsumer(channel));
+            channel.basicCancel(tag);
+        }
     }
 
     interface ChannelAction {

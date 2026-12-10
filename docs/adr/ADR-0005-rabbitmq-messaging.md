@@ -76,7 +76,8 @@
 - **One broker user per service** (CLAUDE.md "Least-privilege service accounts"; FEDRAMP §8, §12):
   - `configure` is `^$`: no declarations;
   - `write` covers only its own exchange(s) and `rollingstone.audit`;
-  - `read` covers only its own consumer queues.
+  - `read` covers only its own consumer queues, and the tenant stream `rollingstone.tenant.events.stream`, which every
+    service replays to build its trusted-issuer allowlist (revision 2026-12-10, Phase 3a §2.2).
 - Loading definitions at boot means the broker seeds **no `guest` user and no `/` vhost**.
 - `BrokerTopologyIT` (every service user) and `BrokerPermissionsIT` (inventory, in depth) prove each refusal against
   the real broker; `BrokerTemplateTest` checks the file itself.
@@ -110,4 +111,5 @@ choice between the consistent-hash exchange and super streams (both partition by
 |---|---|
 | 2026-12-10 | Accepted. |
 | 2026-12-10 | Section 3: reference-data streams keep events without an age limit (Phase 3a decision D1; WMS §17 revision R6). |
+| 2026-12-10 | Section 5: every service user may read `rollingstone.tenant.events.stream`, to build its trusted-issuer allowlist (Phase 3a §2.2; DEV-03). |
 | 2026-12-10 | Sections 3–5: `user_id` on every event and the consumer's checks before any work (Phase 3a section 1, `rollingstone-messaging-starter`). |

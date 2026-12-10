@@ -111,6 +111,25 @@ All are free on your Mac today (checked 2026-12-10).
 - **Unchanged guarantees:** unknown issuers are rejected before any discovery or JWKS fetch. An empty registry trusts nothing (fail closed).
 - A suspended tenant's issuer is removed, so its tokens are refused within the event lag. A test measures the lag.
 - The platform issuer stays in static configuration and is trusted only by platform endpoints (DEV-12 point 2).
+- **Built (section 3, 2026-12-10):**
+  - **`TenantStreamRegistry`** in the messaging starter. It is enabled by
+    `rollingstone.messaging.tenant-registry.enabled` and refuses a static `trusted-issuers` list.
+    - At startup it reads the tenant stream from its first offset and stays subscribed.
+    - Each service user may read only that stream (ADR-0005 §5).
+    - The service is not ready until the registry has caught up and is consuming. Startup fails after 30 seconds.
+  - **Each event is accepted only if all of these hold**, otherwise it is refused and audited:
+    - it was published by `rollingstone-tenant-service`;
+    - its issuer is exactly `<keycloak-url>/realms/rollingstone-<key>`;
+    - its key is not reserved (`platform`);
+    - its aggregate version is newer than the last one seen.
+  - **Measured lag** from suspension to the first refused token: 63 ms at the tenant service and 47 ms at
+    inventory, against a 5-second limit in the tests.
+  - **Inventory** now trusts tenants only through the registry. Its static issuers are gone, and `TenantTrustIT`
+    measures its lag.
+  - **The platform issuer** is accepted only on `rollingstone.security.platform-paths` (default `/v1/platform/**`).
+    There, tenant issuers are refused, and so is any token carrying a `tenant` claim.
+  - **Replay:** the replay command is the registry's startup replay. The per-projection replay command comes with the
+    first projection consumer (section 5).
 
 ### 2.3 `rollingstone-policy-starter` (D2; G8; WMS §15 "Scope model", "Policy checks"; FEDRAMP §11 "Policy dimensions")
 - **Dimensions in 3a:** tenant (from the token, unchanged), role, facility, zone, owner, resource, action. Shift, certification and device trust arrive with execution (Phase 7).
@@ -184,6 +203,36 @@ Every service gets:
   6. apply baseline facility configuration through the facility service's API, using the tenant service's workload token in the new realm.
 - **Tenant API:** `GET /v1/tenant` for the portal: name, tier, feature flags.
 - **Script:** `infra/local/api/tenant-api.sh` provisions, shows status and suspends.
+- **Built (section 3, 2026-12-10):** port 8092, actuator and `/actuator/jwks` on 8093.
+  - **Provisioning is a persisted step machine** (D4). A run holds a lease, and every step is recorded and audited.
+    - **Before activation:** a failure removes the realm, but only one whose `rollingstone.provisioning-run`
+      attribute names an attempt of this tenant. A realm the service did not create is never touched. The tenant
+      becomes `FAILED`, and the next request starts a new attempt.
+    - **After activation:** a failure leaves the tenant `ACTIVE`. The response is 202, and the same request resumes.
+  - **Idempotency:** repeating a request changes nothing (200). A different request for the same key gets 409.
+  - **The temporary password** is returned once. The tests prove it reaches neither the database, the audit trail,
+    nor the logs.
+  - **No JPA.** A Hibernate session requires a tenant, and platform calls have none. The service uses JDBC through
+    `@TenantScopedSqlAccess` stores, under the same architecture rules as every service.
+  - **After activation** the service relays `TenantActivated` at once and waits until its own registry trusts the
+    issuer.
+  - **Changes from the plan text above:**
+    - **Step 6 is `WORKLOAD_ACCESS`.** It obtains the tenant service's own workload token in the new realm and checks
+      its issuer and `tenant` claim. Baseline facility configuration needs the facility service, so it joins this
+      step in section 5.
+    - **No re-issue endpoint for the administrator's credential.** A lost temporary password is reset by an
+      operator in Keycloak, until the access service (section 4) covers it.
+    - **Suspension does not disable the realm.** Every service stops trusting the issuer; the realm and its sessions
+      remain.
+      **Production:** suspension also disables the realm and ends its sessions, through the provisioner.
+    - **Platform audit events have no tenant** (DEV-12 point 2). Their resource is `tenant/<key>`, and their subject
+      is the operator.
+  - **Local stack (native, §5):** `setup.sh` gains the `rollingstone_tenant` schema and users and the service's
+    properties file. Its `keycloak` step no longer imports tenant realms: it installs the inbound and wave-planning
+    stand-in clients from the rendered template into provisioned realms, and refuses imported ones.
+  - **Not yet wired for the Compose stack:** creating the provisioner client in the Compose Keycloak's master realm,
+    and the tenant service's settings. Until section 9, provision on the native stack. Inventory on Compose trusts
+    no tenant until one is provisioned.
 
 ### 3.2 `rollingstone-access-service` (MAP row 2; WMS §15, §16, §18; FEDRAMP §4, §5, §11; G8, G9)
 - **Schema `rollingstone_access`:** role catalog (name, description, privileged flag, permissions), user scope (subject, facility or `ALL`, optional zone, optional owner), scope change history.
@@ -306,3 +355,4 @@ Every service gets:
 | 2026-12-10 | Approved. Decisions D1–D7 recorded in §0 (D6: Keycloak stays 26.2.5). Node 24.24.0 installed. |
 | 2026-12-10 | Section 1 built: `rollingstone-messaging-starter`, inventory moved onto it, topology and users for the tenant, access, facility and master-data contexts. Stream replay moved to section 3. |
 | 2026-12-10 | Section 2 built (§2.4): template version 2, platform realm, provisioner, service keys by JWKS URL at `/actuator/jwks`. Changes from the plan text and the Keycloak 26.8/26.2.5 findings are recorded in §2.4. |
+| 2026-12-10 | Section 3 built (§2.2, §3.1): tenant service with provisioning, the issuer allowlist from the tenant stream, platform paths. Changes from the plan text are recorded in §3.1. |

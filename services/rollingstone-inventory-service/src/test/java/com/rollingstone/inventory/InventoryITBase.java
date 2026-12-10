@@ -25,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 import com.rollingstone.test.containers.RollingstoneRabbitMq;
 import com.rollingstone.test.containers.RollingstoneKeycloak;
 import com.rollingstone.test.containers.RollingstoneMySql;
+import com.rollingstone.test.containers.TenantEvents;
 import com.rollingstone.test.logscan.LogLeakCheckExtension;
 import com.rollingstone.test.tokens.KeycloakTokens;
 
@@ -65,10 +66,10 @@ abstract class InventoryITBase {
         registry.add("spring.rabbitmq.port", RollingstoneRabbitMq::port);
         registry.add("spring.rabbitmq.username", () -> "rollingstone-inventory-service");
         registry.add("spring.rabbitmq.password", () -> RollingstoneRabbitMq.password("RABBITMQ_INVENTORY_PASSWORD"));
-        registry.add("rollingstone.security.trusted-issuers[0].tenant-key", () -> "tenant-a");
-        registry.add("rollingstone.security.trusted-issuers[0].issuer-uri", () -> RollingstoneKeycloak.issuer("tenant-a"));
-        registry.add("rollingstone.security.trusted-issuers[1].tenant-key", () -> "tenant-b");
-        registry.add("rollingstone.security.trusted-issuers[1].issuer-uri", () -> RollingstoneKeycloak.issuer("tenant-b"));
+        // The allowlist comes from the tenant stream (Phase 3a §2.2), as the tenant service publishes it.
+        TenantEvents.activated(RollingstoneKeycloak.baseUrl(), "tenant-a");
+        TenantEvents.activated(RollingstoneKeycloak.baseUrl(), "tenant-b");
+        registry.add("rollingstone.security.keycloak-url", RollingstoneKeycloak::baseUrl);
         registry.add("rollingstone.audit.relay-enabled", () -> "true");
         registry.add("rollingstone.messaging.outbox.relay-enabled", () -> "false");
         registry.add("server.port", () -> "0");

@@ -19,7 +19,7 @@ template.
 | Virtual host | Exchange (topic) | Bound to | Who may write | Who may read |
 |---|---|---|---|---|
 | `rollingstone` | `rollingstone.inventory.events` | stream `rollingstone.inventory.events.stream` (7 days, replay) | `rollingstone-inventory-service` | consumers, from Phase 3a |
-| `rollingstone` | `rollingstone.tenant.events` (TenantActivated, TenantSuspended) | stream `rollingstone.tenant.events.stream` (no age limit: full-state reference data, ADR-0005 §3) | `rollingstone-tenant-service` | consumers, through their own queues |
+| `rollingstone` | `rollingstone.tenant.events` (TenantActivated, TenantSuspended) | stream `rollingstone.tenant.events.stream` (no age limit: full-state reference data, ADR-0005 §3) | `rollingstone-tenant-service` | every service reads the stream itself, from its first offset: it is the trusted-issuer allowlist (Phase 3a §2.2) |
 | `rollingstone` | `rollingstone.access.events` (UserScopeChanged, UserDisabled) | stream `rollingstone.access.events.stream` (no age limit: full-state reference data, ADR-0005 §3) | `rollingstone-access-service` | consumers, through their own queues |
 | `rollingstone` | `rollingstone.facility.events` (WarehouseChanged, LocationChanged) | stream `rollingstone.facility.events.stream` (no age limit: full-state reference data, ADR-0005 §3) | `rollingstone-facility-service` | consumers, through their own queues |
 | `rollingstone` | `rollingstone.masterdata.events` (ItemChanged, PartnerChanged) | stream `rollingstone.masterdata.events.stream` (no age limit: full-state reference data, ADR-0005 §3) | `rollingstone-masterdata-service` | consumers, through their own queues |

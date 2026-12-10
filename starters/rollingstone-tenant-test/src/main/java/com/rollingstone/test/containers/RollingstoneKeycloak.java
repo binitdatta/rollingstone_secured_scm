@@ -170,13 +170,7 @@ public final class RollingstoneKeycloak {
      */
     public static String adaptRealm(String realmJson) {
         String size = System.getProperty("rollingstone.test.realm-rsa-key-size");
-        if (size == null || size.isBlank()) {
-            return realmJson;
-        }
-        if (!"4096".equals(size)) {
-            throw new IllegalArgumentException("rollingstone.test.realm-rsa-key-size may only be 4096");
-        }
-        return realmJson.replaceAll("\"keySize\"\\s*:\\s*\\[\\s*\"3072\"\\s*]", "\"keySize\": [\"4096\"]");
+        return size == null || size.isBlank() ? realmJson : RealmRenderer.withRealmKeySize(realmJson, Integer.parseInt(size));
     }
 
     public static Realm realm(String tenantKey) {

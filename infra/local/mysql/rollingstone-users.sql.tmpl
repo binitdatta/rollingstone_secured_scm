@@ -5,6 +5,7 @@
 -- docs/plan/PHASE-2-FOUNDATION.md §4.1 "MySQL 8.4"
 
 CREATE DATABASE IF NOT EXISTS rollingstone_inventory CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS rollingstone_tenant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS keycloak CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- rollingstone-inventory-service runtime: DML only, on its own schema only, TLS only.
@@ -14,6 +15,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_inventory.* TO 'rs_inventor
 -- rollingstone-inventory-service migrations (Flyway): DDL on its own schema only, TLS only.
 CREATE USER IF NOT EXISTS 'rs_inventory_migrator'@'%' IDENTIFIED BY '@@INVENTORY_MIGRATOR_PASSWORD@@' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_inventory.* TO 'rs_inventory_migrator'@'%';
+
+-- rollingstone-tenant-service runtime: DML only, on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_tenant_app'@'%' IDENTIFIED BY '@@TENANT_APP_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_tenant.* TO 'rs_tenant_app'@'%';
+
+-- rollingstone-tenant-service migrations (Flyway): DDL on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_tenant_migrator'@'%' IDENTIFIED BY '@@TENANT_MIGRATOR_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_tenant.* TO 'rs_tenant_migrator'@'%';
 
 -- Keycloak: its own schema only.
 CREATE USER IF NOT EXISTS 'keycloak'@'%' IDENTIFIED BY '@@KEYCLOAK_DB_PASSWORD@@' REQUIRE SSL;

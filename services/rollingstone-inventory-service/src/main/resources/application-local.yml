@@ -4,6 +4,7 @@
 # relays run as in production (ADR-0005; DEV-13).
 # Settings come from environment variables (infra/local/.env.local or .env.native) or from the git-ignored file
 # written by infra/local/native/setup.sh. Environment variables take precedence over the file.
+# Tenants are trusted once rollingstone-tenant-service activates them (Phase 3a §2.2): there is no per-tenant setting.
 # Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; ADR-0005
 spring:
   config:
@@ -11,10 +12,3 @@ spring:
     import:
       - optional:file:./infra/local/.generated/rollingstone-inventory-service.properties
       - optional:file:../../infra/local/.generated/rollingstone-inventory-service.properties
-rollingstone:
-  security:
-    trusted-issuers:
-      - tenant-key: tenant-a
-        issuer-uri: ${ROLLINGSTONE_KEYCLOAK_URL:http://localhost:8180}/realms/rollingstone-tenant-a
-      - tenant-key: tenant-b
-        issuer-uri: ${ROLLINGSTONE_KEYCLOAK_URL:http://localhost:8180}/realms/rollingstone-tenant-b

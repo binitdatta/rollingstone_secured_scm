@@ -198,6 +198,24 @@ public class OutboxRelay implements SmartLifecycle, DisposableBean {
         }
     }
 
+    /**
+     * Relays one tenant's pending events now. The scheduled relay covers only tenants on the allowlist; the tenant
+     * service uses this to publish {@code TenantActivated}, which is what puts a new tenant on the allowlist.
+     *
+     * @return the number of events published
+     */
+    public int relayTenant(TenantKey tenant) {
+        TenantPartition partition = TenantPartition.of(tenant);
+        int published = 0;
+        int count;
+        do {
+            count = relayBatch(partition);
+            published += count;
+        }
+        while (count == batchSize);
+        return published;
+    }
+
     /** Oldest pending event age and total pending, across all tenants. */
     public Status status() {
         Instant oldest = null;

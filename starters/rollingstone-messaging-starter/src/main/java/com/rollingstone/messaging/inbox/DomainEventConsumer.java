@@ -3,9 +3,6 @@ package com.rollingstone.messaging.inbox;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
-import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,30 +16,19 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
-import com.rollingstone.audit.AuditEvent;
-import com.rollingstone.audit.AuditEvent.AuditOutcome;
-import com.rollingstone.audit.AuditEvent.AuthorizationDecision;
 import com.rollingstone.audit.AuditRecorder;
 import com.rollingstone.messaging.EventEnvelope;
 import com.rollingstone.messaging.MessagingNames;
 import com.rollingstone.messaging.inbox.RejectedEvent.Reason;
-import com.rollingstone.security.token.ActorType;
-import com.rollingstone.security.token.TrustedIssuer;
 import com.rollingstone.security.token.TrustedIssuerRegistry;
 import com.rollingstone.tenant.TenantKey;
 
 /**
  * Receives one source context's events from this service's queue and applies them at most once.
  *
- * <p><b>Checks before any work</b> (FEDRAMP §8 "validate tenant on consumption"):
- * <ol>
- * <li>the message came through the source context's exchange;</li>
- * <li>its AMQP {@code user_id}, which the broker verifies against the authenticated publisher, is the source
- * context's owning service (DEV-08: one publisher per event);</li>
- * <li>the body is a well-formed WMS §17 envelope whose event ID and type match the message properties;</li>
- * <li>the tenant in the envelope, the {@code tenant} header and the routing key agree;</li>
- * <li>the tenant is registered and trusted (the tenant registry, DEV-03).</li>
- * </ol>
+ * <p><b>Checks before any work</b> (FEDRAMP §8 "validate tenant on consumption"): the {@link InboundEnvelopes}
+ * checks of exchange, publisher, envelope and tenant agreement, then that the tenant is registered and trusted (the
+ * tenant registry, DEV-03).
  * A message that fails a check is rejected without requeue, so it moves to the dead-letter queue, and an audit event
  * records the refusal with its reason. If that audit write fails, the message is requeued instead, so a refusal is
  * never left unrecorded (FEDRAMP §10).
@@ -56,14 +42,9 @@ import com.rollingstone.tenant.TenantKey;
 public class DomainEventConsumer implements MessageListener {
 
     private static final Logger log = LoggerFactory.getLogger(DomainEventConsumer.class);
-    private static final Pattern EVENT_ID = Pattern.compile(
-            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    private static final Pattern PRINTABLE_NAME = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
     private final String sourceContext;
     private final String queue;
-    private final String expectedExchange;
-    private final String expectedPublisher;
     private final Map<String, List<DomainEventHandler>> handlersByType;
     private final InboxStore inbox;
     private final TransactionTemplate transaction;
@@ -83,8 +64,6 @@ public class DomainEventConsumer implements MessageListener {
             String policyVersion) {
         this.sourceContext = sourceContext;
         this.queue = MessagingNames.queue(sourceContext, consumerName);
-        this.expectedExchange = MessagingNames.exchange(sourceContext);
-        this.expectedPublisher = MessagingNames.publisher(sourceContext);
         this.handlersByType = Map.copyOf(handlersByType);
         this.inbox = inbox;
         this.transaction = new TransactionTemplate(jdbcTransactions);
@@ -142,60 +121,22 @@ public class DomainEventConsumer implements MessageListener {
     }
 
     private EventEnvelope check(Message message) {
-        MessageProperties properties = message.getMessageProperties();
-        if (!expectedExchange.equals(properties.getReceivedExchange())) {
-            throw new RejectedEvent(Reason.WRONG_EXCHANGE);
-        }
-        if (!expectedPublisher.equals(properties.getReceivedUserId())) {
-            throw new RejectedEvent(Reason.PUBLISHER_MISMATCH);
-        }
-        EventEnvelope event;
-        try {
-            event = json.readValue(message.getBody(), EventEnvelope.class);
-        }
-        catch (RuntimeException malformed) {
-            throw new RejectedEvent(Reason.MALFORMED_ENVELOPE);
-        }
-        if (event.eventId() == null || !EVENT_ID.matcher(event.eventId()).matches() || event.eventType() == null
-                || !EventEnvelope.EVENT_TYPE.matcher(event.eventType()).matches() || event.tenant() == null
-                || !TrustedIssuer.TENANT_KEY.matcher(event.tenant()).matches()) {
-            throw new RejectedEvent(Reason.MALFORMED_ENVELOPE);
-        }
-        if (!event.eventId().equals(properties.getMessageId()) || !event.eventType().equals(properties.getType())) {
-            throw new RejectedEvent(Reason.ENVELOPE_MISMATCH);
-        }
-        Object header = properties.getHeaders().get("tenant");
-        String routingKey = properties.getReceivedRoutingKey();
-        if (header == null || !event.tenant().equals(header.toString())
-                || !MessagingNames.routingKey(event.tenant(), event.eventType()).equals(routingKey)) {
-            throw new RejectedEvent(Reason.TENANT_MISMATCH);
-        }
-        if (tenants.all().stream().noneMatch(issuer -> issuer.tenantKey().equals(event.tenant()))) {
+        EventEnvelope event = InboundEnvelopes.verify(message, sourceContext, json);
+        if (tenants.all().stream().noneMatch(issuer -> event.tenant().equals(issuer.tenantKey()))) {
             throw new RejectedEvent(Reason.UNKNOWN_TENANT);
         }
         return event;
     }
 
-    /** Audits a refusal. Nothing in the message is trusted, so the audit event has no tenant (FEDRAMP §8). */
+    /** Audits a refusal (see {@link InboundEnvelopes#refusal}). */
     private void refuse(MessageProperties properties, Reason reason) {
         rejected.increment();
-        String claimedTenant = printable(properties.getHeaders().get("tenant"));
-        String eventId = printable(properties.getMessageId());
-        AuditEvent event = new AuditEvent(UUID.randomUUID(), clock.instant(), null, null,
-                printable(properties.getReceivedUserId()), ActorType.SERVICE, null, serviceName,
-                AuditEvent.AUTHORIZATION, "event.consume", "event:" + queue + "/" + Objects.requireNonNullElse(eventId, "-"),
-                AuthorizationDecision.DENY, policyVersion, AuditOutcome.DENIED, null, null, null, null, null, null,
-                reason.code() + (claimedTenant == null ? "" : "; claimed tenant " + claimedTenant));
-        if (!audit.recordIndependently(event)) {
+        if (!audit.recordIndependently(InboundEnvelopes.refusal(properties, reason, queue, clock.instant(), serviceName,
+                policyVersion))) {
             // The refusal must be recorded: retry the whole message rather than dead-letter it unrecorded.
             throw new IllegalStateException("Audit write failed for a refused event; it will be redelivered");
         }
         log.warn("Refused an event on {} ({}); it goes to the dead-letter queue", queue, reason.code());
-    }
-
-    /** Untrusted values reach the audit record only when they are short, plain names. */
-    private static String printable(Object value) {
-        return value != null && PRINTABLE_NAME.matcher(value.toString()).matches() ? value.toString() : null;
     }
 
     private static Counter counter(MeterRegistry meters, String name, String description, String source) {

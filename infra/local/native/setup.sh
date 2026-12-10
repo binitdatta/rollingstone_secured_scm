@@ -5,24 +5,35 @@
 #
 # Steps (default: all, in this order):
 #   prepare   generate passwords, workload keys and rendered realms (bootstrap.sh; git-ignored files only)
-#   mysql     create the rollingstone_inventory schema and its two least-privilege users (asks for the admin password)
-#   keycloak  import the rollingstone-tenant-a and rollingstone-tenant-b realms with kcadm.sh (asks for the admin password)
+#   mysql     create the rollingstone_inventory and rollingstone_tenant schemas, each with two least-privilege users
+#             (asks for the admin password)
 #   platform  import the tenant-less rollingstone-platform realm, and create the rollingstone-tenant-provisioner client in
 #             the master realm: private_key_jwt through the tenant service's JWKS URL, realm role create-realm only
 #             (DEV-12; asks for the admin password). Nothing else in master is changed.
 #   rabbitmq  import the broker topology, users and permissions with rabbitmqctl (infra/rabbitmq; ADR-0005)
-#   env       write infra/local/.env.native for running the service with the "local" profile
-#   check     connect as the runtime user over TLS, fetch a workload token from each realm, list the broker permissions
+#   env       write infra/local/.env.native and the properties files the services' "local" profile reads
+#   keycloak  after tenant-a and tenant-b are provisioned (infra/local/api/tenant-api.sh): install the stand-in workload
+#             clients of services that do not exist yet (inbound, wave planning) from the rendered realm template
+#             (DEV-12: automation from the template, never by hand). Realms are never imported any more: a tenant realm
+#             is created only by rollingstone-tenant-service (Phase 3a §2.2, §5).
+#   check     connect as the runtime users over TLS, fetch a workload token from each realm, list the broker permissions
+#
+# "all" runs prepare, mysql, platform, rabbitmq and env. Then start rollingstone-tenant-service, provision the tenants,
+# and run the keycloak and check steps (README "Local runbook").
 #
 # Settings (environment variables, with defaults):
 #   ROLLINGSTONE_MYSQL_HOST=127.0.0.1  ROLLINGSTONE_MYSQL_PORT=3306  ROLLINGSTONE_MYSQL_ADMIN=root
 #   ROLLINGSTONE_MYSQL_CLIENT=mysql on PATH, else /usr/local/mysql/bin/mysql
 #   ROLLINGSTONE_KEYCLOAK_URL=http://localhost:8080  ROLLINGSTONE_KEYCLOAK_ADMIN=admin
 #   KEYCLOAK_HOME=directory of the Keycloak distribution (required for the keycloak step)
-#   ROLLINGSTONE_REPLACE_REALMS=1 deletes and re-imports existing rollingstone-tenant-* and rollingstone-platform realms
+#   ROLLINGSTONE_REPLACE_REALMS=1 re-imports the rollingstone-platform realm (platform step), and deletes
+#     rollingstone-tenant-a and rollingstone-tenant-b if they were imported by an earlier version of this script rather
+#     than provisioned (keycloak step), so the tenant service can provision them
 #   ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096 for Keycloak releases that reject the template's RSA 3072 realm key (26.2.x
-#     answers HTTP 500); only 4096 is accepted here, so the key never drops below the template's strength
+#     answers HTTP 500); only 4096 is accepted, so the key never drops below the template's strength. The env step
+#     passes it to the tenant service, which applies it to every realm it provisions.
 #   ROLLINGSTONE_INVENTORY_PORT=8090  ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT=8091 (8080 is Keycloak's)
+#   ROLLINGSTONE_TENANT_PORT=8092  ROLLINGSTONE_TENANT_MANAGEMENT_PORT=8093 (the management port serves /actuator/jwks)
 #   ROLLINGSTONE_RABBITMQ_HOST=localhost  ROLLINGSTONE_RABBITMQ_PORT=5672
 #   ROLLINGSTONE_RABBITMQCTL=rabbitmqctl on PATH, else /usr/local/sbin/rabbitmqctl (Homebrew on Intel Macs)
 #
@@ -49,6 +60,8 @@ KEYCLOAK_URL="${ROLLINGSTONE_KEYCLOAK_URL:-http://localhost:8080}"
 KEYCLOAK_ADMIN="${ROLLINGSTONE_KEYCLOAK_ADMIN:-admin}"
 SERVICE_PORT="${ROLLINGSTONE_INVENTORY_PORT:-8090}"
 MANAGEMENT_PORT="${ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT:-8091}"
+TENANT_PORT="${ROLLINGSTONE_TENANT_PORT:-8092}"
+TENANT_MANAGEMENT_PORT="${ROLLINGSTONE_TENANT_MANAGEMENT_PORT:-8093}"
 RABBITMQ_HOST="${ROLLINGSTONE_RABBITMQ_HOST:-localhost}"
 RABBITMQ_PORT="${ROLLINGSTONE_RABBITMQ_PORT:-5672}"
 RABBITMQCTL="${ROLLINGSTONE_RABBITMQCTL:-$(command -v rabbitmqctl || echo /usr/local/sbin/rabbitmqctl)}"
@@ -64,9 +77,12 @@ prepare() {
 mysql_step() {
   [ -x "$MYSQL_CLIENT" ] || die "mysql client not found; set ROLLINGSTONE_MYSQL_CLIENT"
   [ -f "$GEN/mysql.env" ] || die "run the prepare step first"
-  local app migrator
+  local app migrator tenant_app tenant_migrator
   app=$(generated "$GEN/mysql.env" INVENTORY_APP_PASSWORD)
   migrator=$(generated "$GEN/mysql.env" INVENTORY_MIGRATOR_PASSWORD)
+  tenant_app=$(generated "$GEN/mysql.env" TENANT_APP_PASSWORD)
+  tenant_migrator=$(generated "$GEN/mysql.env" TENANT_MIGRATOR_PASSWORD)
+  [ -n "$tenant_app" ] && [ -n "$tenant_migrator" ] || die "run the prepare step again: it adds the tenant service's passwords"
   echo "mysql: connecting to $MYSQL_HOST:$MYSQL_PORT as $MYSQL_ADMIN over TLS"
   # The shared template without the Keycloak schema (a standalone Keycloak keeps its own database), plus ALTER USER
   # so that re-running after regenerating the passwords keeps the users in step with .env.native.
@@ -74,9 +90,13 @@ mysql_step() {
     sed -e '/[Kk]eycloak/d' \
         -e "s/@@INVENTORY_APP_PASSWORD@@/$app/" \
         -e "s/@@INVENTORY_MIGRATOR_PASSWORD@@/$migrator/" \
+        -e "s/@@TENANT_APP_PASSWORD@@/$tenant_app/" \
+        -e "s/@@TENANT_MIGRATOR_PASSWORD@@/$tenant_migrator/" \
         "$LOCAL/mysql/rollingstone-users.sql.tmpl"
     echo "ALTER USER 'rs_inventory_app'@'%' IDENTIFIED BY '$app' REQUIRE SSL;"
     echo "ALTER USER 'rs_inventory_migrator'@'%' IDENTIFIED BY '$migrator' REQUIRE SSL;"
+    echo "ALTER USER 'rs_tenant_app'@'%' IDENTIFIED BY '$tenant_app' REQUIRE SSL;"
+    echo "ALTER USER 'rs_tenant_migrator'@'%' IDENTIFIED BY '$tenant_migrator' REQUIRE SSL;"
   } | if [ -n "${ROLLINGSTONE_MYSQL_ADMIN_PASSWORD:-}" ]; then
         MYSQL_PWD="$ROLLINGSTONE_MYSQL_ADMIN_PASSWORD" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_ADMIN" \
           --ssl-mode=REQUIRED
@@ -84,6 +104,7 @@ mysql_step() {
         "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_ADMIN" -p --ssl-mode=REQUIRED
       fi
   echo "mysql: schema rollingstone_inventory, users rs_inventory_app (DML) and rs_inventory_migrator (DDL) are ready"
+  echo "mysql: schema rollingstone_tenant, users rs_tenant_app (DML) and rs_tenant_migrator (DDL) are ready"
 }
 
 kcadm_login() {
@@ -134,13 +155,53 @@ import_realm() {
   echo "keycloak: imported $realm from its template"
 }
 
+# The stand-in workload clients (bootstrap.sh WORKLOADS) of services that do not exist yet, copied from the rendered
+# realm of each tenant into its provisioned realm: the same template, the same keys (DEV-12). Clients the template
+# defines for real services, such as rollingstone-tenant-service-client, were created by provisioning itself.
+STAND_IN_CLIENTS="rollingstone-inbound-service-client rollingstone-wave-planning-service-client"
+
 keycloak_step() {
   # kcadm keeps its admin session in this file: git-ignored, private, and deleted when the step ends.
   KCADM_CONFIG="$GEN/kcadm-session.json"
-  trap 'rm -f "$KCADM_CONFIG"' RETURN
+  trap 'rm -f "$KCADM_CONFIG"; rm -rf "$GEN/stand-in-clients"' RETURN
   kcadm_login
+  local tenant realm attributes client id
   for tenant in $TENANTS; do
-    import_realm "rollingstone-$tenant"
+    realm="rollingstone-$tenant"
+    if ! attributes=$("$KCADM" get "realms/$realm" --config "$KCADM_CONFIG" --fields attributes 2>/dev/null); then
+      echo "keycloak: $realm does not exist yet; provision it first: infra/local/api/tenant-api.sh provision $tenant" >&2
+      return 1
+    fi
+    if ! echo "$attributes" | grep -q '"rollingstone.provisioning-run"'; then
+      # Imported by an earlier version of this script: the tenant service never adopts a realm it did not create.
+      if [ "${ROLLINGSTONE_REPLACE_REALMS:-0}" = "1" ]; then
+        "$KCADM" delete "realms/$realm" --config "$KCADM_CONFIG"
+        echo "keycloak: deleted $realm (imported, not provisioned); now run: infra/local/api/tenant-api.sh provision $tenant"
+        continue
+      fi
+      echo "keycloak: $realm was imported, not provisioned, so no service trusts it. ROLLINGSTONE_REPLACE_REALMS=1 deletes" >&2
+      echo "          it; then provision it with infra/local/api/tenant-api.sh provision $tenant" >&2
+      return 1
+    fi
+    mkdir -p "$GEN/stand-in-clients"
+    python3 -I - "$KC_GEN/realms/$realm.json" "$GEN/stand-in-clients" $STAND_IN_CLIENTS <<'PY'
+import json, sys
+realm, out, wanted = sys.argv[1], sys.argv[2], sys.argv[3:]
+clients = {c["clientId"]: c for c in json.load(open(realm))["clients"]}
+for client_id in wanted:
+    json.dump(clients[client_id], open(f"{out}/{client_id}.json", "w"))
+PY
+    for client in $STAND_IN_CLIENTS; do
+      id=$("$KCADM" get clients -r "$realm" --config "$KCADM_CONFIG" -q clientId="$client" --fields id --format csv \
+        --noquotes)
+      if [ -n "$id" ]; then
+        "$KCADM" update "clients/$id" -r "$realm" --config "$KCADM_CONFIG" -f "$GEN/stand-in-clients/$client.json"
+        echo "keycloak: updated $client in $realm from the template"
+      else
+        "$KCADM" create clients -r "$realm" --config "$KCADM_CONFIG" -f "$GEN/stand-in-clients/$client.json"
+        echo "keycloak: created $client in $realm from the template"
+      fi
+    done
   done
 }
 
@@ -238,8 +299,32 @@ ENV
   # repository root (the shared IntelliJ run configuration in .run/ does), so no environment variables are needed.
   sed -n "s/^\([A-Z_]*\)='\(.*\)'$/\1=\2/p" "$LOCAL/.env.native" | grep -v '^SPRING_PROFILES_ACTIVE=' \
     > "$GEN/rollingstone-inventory-service.properties"
-  echo "env: wrote $LOCAL/.env.native and $GEN/rollingstone-inventory-service.properties"
-  echo "     (service on :$SERVICE_PORT, actuator on :$MANAGEMENT_PORT)"
+  # The tenant service reads only its properties file (no shell environment needed): its database, its broker user,
+  # its workload key (D7) and the realm key size it applies to every realm it provisions.
+  local rsa_key_size="${ROLLINGSTONE_REALM_RSA_KEY_SIZE:-3072}"
+  [ "$rsa_key_size" = "3072" ] || [ "$rsa_key_size" = "4096" ] || die "ROLLINGSTONE_REALM_RSA_KEY_SIZE may only be 4096"
+  cat > "$GEN/rollingstone-tenant-service.properties" <<PROPS
+# Generated by infra/local/native/setup.sh. Local only; never commit.
+ROLLINGSTONE_TENANT_DB_URL=jdbc:mysql://$MYSQL_HOST:$MYSQL_PORT/rollingstone_tenant?sslMode=REQUIRED&tlsVersions=TLSv1.3,TLSv1.2
+ROLLINGSTONE_TENANT_DB_USERNAME=rs_tenant_app
+ROLLINGSTONE_TENANT_DB_PASSWORD=$(generated "$GEN/mysql.env" TENANT_APP_PASSWORD)
+ROLLINGSTONE_TENANT_MIGRATION_USERNAME=rs_tenant_migrator
+ROLLINGSTONE_TENANT_MIGRATION_PASSWORD=$(generated "$GEN/mysql.env" TENANT_MIGRATOR_PASSWORD)
+ROLLINGSTONE_KEYCLOAK_URL=$KEYCLOAK_URL
+ROLLINGSTONE_TENANT_SIGNING_KEY=$GEN/keys/services/rollingstone-tenant-service.pem
+ROLLINGSTONE_TENANT_PORT=$TENANT_PORT
+ROLLINGSTONE_TENANT_MANAGEMENT_PORT=$TENANT_MANAGEMENT_PORT
+ROLLINGSTONE_TENANT_JWKS_URL=http://localhost:$TENANT_MANAGEMENT_PORT/actuator/jwks
+ROLLINGSTONE_RABBITMQ_HOST=$RABBITMQ_HOST
+ROLLINGSTONE_RABBITMQ_PORT=$RABBITMQ_PORT
+ROLLINGSTONE_RABBITMQ_USERNAME=rollingstone-tenant-service
+ROLLINGSTONE_RABBITMQ_PASSWORD=$(generated "$GEN/rabbitmq.env" RABBITMQ_TENANT_PASSWORD)
+ROLLINGSTONE_REALM_RSA_KEY_SIZE=$rsa_key_size
+PROPS
+  echo "env: wrote $LOCAL/.env.native, $GEN/rollingstone-inventory-service.properties and"
+  echo "     $GEN/rollingstone-tenant-service.properties"
+  echo "     (inventory on :$SERVICE_PORT, actuator :$MANAGEMENT_PORT; tenant on :$TENANT_PORT, actuator :$TENANT_MANAGEMENT_PORT;"
+  echo "      realm key RSA $rsa_key_size)"
 }
 
 check_step() {
@@ -247,6 +332,9 @@ check_step() {
   echo "check: runtime user over TLS"
   MYSQL_PWD="$(generated "$GEN/mysql.env" INVENTORY_APP_PASSWORD)" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" \
     -u rs_inventory_app --ssl-mode=REQUIRED -N -e \
+    "SELECT CURRENT_USER(), @@version, (SELECT VARIABLE_VALUE FROM performance_schema.session_status WHERE VARIABLE_NAME='Ssl_version');"
+  MYSQL_PWD="$(generated "$GEN/mysql.env" TENANT_APP_PASSWORD)" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" \
+    -u rs_tenant_app --ssl-mode=REQUIRED -N -e \
     "SELECT CURRENT_USER(), @@version, (SELECT VARIABLE_VALUE FROM performance_schema.session_status WHERE VARIABLE_NAME='Ssl_version');"
   for tenant in $TENANTS; do
     if ROLLINGSTONE_KEYCLOAK_URL="$KEYCLOAK_URL" "$LOCAL/native/token.sh" "$tenant" \
@@ -274,6 +362,10 @@ case "${1:-all}" in
   rabbitmq) rabbitmq_step ;;
   env) env_step ;;
   check) check_step ;;
-  all) prepare; mysql_step; keycloak_step; platform_step; rabbitmq_step; env_step; check_step ;;
-  *) die "unknown step '$1' (prepare | mysql | keycloak | platform | rabbitmq | env | check | all)" ;;
+  all)
+    prepare; mysql_step; platform_step; rabbitmq_step; env_step
+    echo "next: start rollingstone-tenant-service, provision the tenants with infra/local/api/tenant-api.sh, then run"
+    echo "      $0 keycloak && $0 check"
+    ;;
+  *) die "unknown step '$1' (prepare | mysql | platform | rabbitmq | env | keycloak | check | all)" ;;
 esac

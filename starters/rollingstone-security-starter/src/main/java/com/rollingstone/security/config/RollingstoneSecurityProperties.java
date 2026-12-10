@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * {@code rollingstone.security.*} configuration.
  *
- * <p>Implements: DEV-03, DEV-04, DEV-05; FEDRAMP §5; docs/plan/PHASE-2-FOUNDATION.md §2.1.
+ * <p>Implements: DEV-03, DEV-04, DEV-05, DEV-12; FEDRAMP §5; docs/plan/PHASE-2-FOUNDATION.md §2.1.
  */
 @ConfigurationProperties("rollingstone.security")
 public class RollingstoneSecurityProperties {
@@ -23,6 +23,21 @@ public class RollingstoneSecurityProperties {
 
     /** Allowlist of trusted tenant-realm issuers (DEV-03). */
     private List<Issuer> trustedIssuers = new ArrayList<>();
+
+    /**
+     * The Keycloak base URL, e.g. {@code http://localhost:8080}. A tenant's only possible issuer is
+     * {@code <keycloak-url>/realms/rollingstone-<tenant-key>} (DEV-03); the tenant registry refuses any other.
+     */
+    private String keycloakUrl;
+
+    /**
+     * The platform realm's issuer, {@code <keycloak>/realms/rollingstone-platform} (DEV-12 point 2). Set only in a
+     * service with platform endpoints; it is trusted on {@link #platformPaths} and nowhere else.
+     */
+    private String platformIssuerUri;
+
+    /** The platform endpoints: they accept platform tokens only, and tenant tokens are refused there. */
+    private List<String> platformPaths = new ArrayList<>(List.of("/v1/platform/**"));
 
     /** Clock skew allowed on {@code exp}/{@code nbf}. */
     private Duration clockSkew = Duration.ofSeconds(30);
@@ -63,6 +78,30 @@ public class RollingstoneSecurityProperties {
 
     public void setTrustedIssuers(List<Issuer> trustedIssuers) {
         this.trustedIssuers = trustedIssuers;
+    }
+
+    public String getKeycloakUrl() {
+        return keycloakUrl;
+    }
+
+    public void setKeycloakUrl(String keycloakUrl) {
+        this.keycloakUrl = keycloakUrl;
+    }
+
+    public String getPlatformIssuerUri() {
+        return platformIssuerUri;
+    }
+
+    public void setPlatformIssuerUri(String platformIssuerUri) {
+        this.platformIssuerUri = platformIssuerUri;
+    }
+
+    public List<String> getPlatformPaths() {
+        return platformPaths;
+    }
+
+    public void setPlatformPaths(List<String> platformPaths) {
+        this.platformPaths = platformPaths;
     }
 
     public Duration getClockSkew() {

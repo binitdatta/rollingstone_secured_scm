@@ -1,0 +1,8 @@
+# Local profile: settings from environment variables or the git-ignored file written by infra/local/native/setup.sh.
+# Environment variables take precedence over the file. Synthetic data only (ADR-0001).
+# Implements: ADR-0001 §6; docs/plan/PHASE-3A-SAAS-FOUNDATION.md §5
+spring:
+  config:
+    import:
+      - optional:file:./infra/local/.generated/rollingstone-tenant-service.properties
+      - optional:file:../../infra/local/.generated/rollingstone-tenant-service.properties

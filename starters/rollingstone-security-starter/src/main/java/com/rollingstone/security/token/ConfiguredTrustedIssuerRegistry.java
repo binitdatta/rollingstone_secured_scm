@@ -20,6 +20,10 @@ public final class ConfiguredTrustedIssuerRegistry implements TrustedIssuerRegis
         Map<String, TrustedIssuer> map = new LinkedHashMap<>();
         Map<String, String> tenants = new LinkedHashMap<>();
         for (TrustedIssuer issuer : issuers) {
+            if (issuer.isPlatform()) {
+                throw new IllegalArgumentException("The platform issuer is never a tenant issuer (DEV-12 point 2); "
+                        + "configure it as rollingstone.security.platform-issuer-uri");
+            }
             if (map.putIfAbsent(issuer.issuer(), issuer) != null) {
                 throw new IllegalArgumentException("Duplicate trusted issuer " + issuer.issuer());
             }

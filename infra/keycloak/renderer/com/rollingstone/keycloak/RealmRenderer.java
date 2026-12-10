@@ -133,6 +133,24 @@ public final class RealmRenderer {
         return new Rendered(PLATFORM_REALM, checked(realm), passwords);
     }
 
+    /**
+     * The realm's RSA signing key size. 3072 is the template's size (FEDRAMP §7); 4096 is accepted for Keycloak releases
+     * before 26.8, which refuse 3072 (Phase 3a decision D6). Nothing else is.
+     */
+    public static String withRealmKeySize(String realmJson, int bits) {
+        if (bits == 3072) {
+            return realmJson;
+        }
+        if (bits != 4096) {
+            throw new IllegalArgumentException("The realm RSA key size is 3072 or 4096, not " + bits);
+        }
+        String adapted = realmJson.replaceAll("\"keySize\"\\s*:\\s*\\[\\s*\"3072\"\\s*]", "\"keySize\": [\"4096\"]");
+        if (adapted.equals(realmJson)) {
+            throw new IllegalStateException("The realm template has no 3072-bit RSA key to resize");
+        }
+        return adapted;
+    }
+
     /** A valid, unreserved tenant key; the tenant service applies the same rule (WMS §14 "Provisioning"). */
     public static void requireTenantKey(String tenantKey) {
         if (tenantKey == null || !TENANT_KEY.matcher(tenantKey).matches() || RESERVED_TENANT_KEYS.contains(tenantKey)) {

@@ -23,6 +23,8 @@ public class MessagingProperties {
 
     private final Consumer consumer = new Consumer();
 
+    private final TenantRegistry tenantRegistry = new TenantRegistry();
+
     public String getContext() {
         return context;
     }
@@ -37,6 +39,41 @@ public class MessagingProperties {
 
     public Consumer getConsumer() {
         return consumer;
+    }
+
+    public TenantRegistry getTenantRegistry() {
+        return tenantRegistry;
+    }
+
+    /**
+     * The trusted-issuer allowlist read from the tenant stream (docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.2; DEV-03).
+     */
+    public static class TenantRegistry {
+
+        /**
+         * Whether the allowlist comes from {@code rollingstone.tenant.events.stream} instead of
+         * {@code rollingstone.security.trusted-issuers}. Requires {@code rollingstone.security.keycloak-url}.
+         */
+        private boolean enabled;
+
+        /** How long startup waits for the stream to be read to its end; the service starts DOWN after that. */
+        private Duration startupTimeout = Duration.ofSeconds(30);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getStartupTimeout() {
+            return startupTimeout;
+        }
+
+        public void setStartupTimeout(Duration startupTimeout) {
+            this.startupTimeout = startupTimeout;
+        }
     }
 
     /** The outbox relay. */

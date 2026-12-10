@@ -15,9 +15,10 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 
 /**
  * The validators every Rollingstone access token must pass, per trusted issuer: issuer, expiry/not-before with a small
- * skew, audience, tenant claim equal to the realm's tenant key, a known actor type, and an access-token type.
+ * skew, audience, tenant claim equal to the realm's tenant key (absent for the platform realm), a known actor type, and an
+ * access-token type.
  *
- * <p>Implements: DEV-03; FEDRAMP §5 "Token validation"; docs/plan/PHASE-2-FOUNDATION.md §2.1 "Per-issuer decoders".
+ * <p>Implements: DEV-03, DEV-12; FEDRAMP §5 "Token validation"; docs/plan/PHASE-2-FOUNDATION.md §2.1 "Per-issuer decoders".
  */
 public final class RollingstoneJwtValidators {
 
@@ -33,7 +34,7 @@ public final class RollingstoneJwtValidators {
                 new JwtIssuerValidator(issuer.issuer()),
                 requireExpiry(),
                 audience(audience),
-                tenant(issuer.tenantKey()),
+                issuer.isPlatform() ? noTenant() : tenant(issuer.tenantKey()),
                 actorType(),
                 accessTokenType()));
     }
@@ -53,6 +54,13 @@ public final class RollingstoneJwtValidators {
         return jwt -> tenantKey.equals(jwt.getClaimAsString(RollingstoneClaims.TENANT))
                 ? OAuth2TokenValidatorResult.success()
                 : failure("The tenant claim does not match the issuer realm");
+    }
+
+    /** Platform tokens are tenant-less (DEV-12 point 2): a token that names a tenant is not a platform token. */
+    static OAuth2TokenValidator<Jwt> noTenant() {
+        return jwt -> !jwt.hasClaim(RollingstoneClaims.TENANT)
+                ? OAuth2TokenValidatorResult.success()
+                : failure("A platform token must not carry a tenant");
     }
 
     static OAuth2TokenValidator<Jwt> actorType() {

@@ -1,1 +1,2 @@
 com.rollingstone.messaging.MessagingAutoConfiguration
+com.rollingstone.messaging.tenant.TenantRegistryAutoConfiguration

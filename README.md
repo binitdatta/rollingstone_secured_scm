@@ -17,7 +17,7 @@ slice (inventory reservations).
 pom.xml                         rollingstone-build: Maven aggregator
 platform/rollingstone-bom       third-party version pins (Spring Boot 4.1.x, BC-FIPS 2.0.0, ...)
 platform/rollingstone-parent    build rules: Java 21, Enforcer bans, SBOM, SpotBugs, Jib
-starters/                       shared security, tenant, audit starters and the cross-tenant test kit
+starters/                       shared security, tenant, audit, messaging starters and the cross-tenant test kit
 services/                       Spring Boot services (one owning service per bounded context, DEV-08)
 agents/                         Python uv workspace for chatbots and AI employees (reserved in Phase 2)
 infra/local                     Docker Compose local stack, bootstrap, native setup (native/), API scripts (api/)
@@ -73,7 +73,9 @@ never used by a Rollingstone service: it is left for a developer's own Keycloak.
 | Your own RabbitMQ AMQP / console (native setup) | 5672 / 15672 |
 | Compose RabbitMQ AMQP / console | 5673 / 15673 |
 | `rollingstone-inventory-service` API / actuator | 8090 / 8091 |
-| Next services | 8092 / 8093, 8094 / 8095, … (assigned in each phase plan) |
+| `rollingstone-tenant-service` API / actuator and `/actuator/jwks` | 8092 / 8093 |
+| Access, facility, master-data services (Phase 3a) | 8094 / 8095, 8096 / 8097, 8098 / 8099 |
+| Platform operator sign-in (`tenant-api.sh`, loopback redirect) | 127.0.0.1:4299 |
 
 ### Inventory service on the local stack
 
@@ -112,10 +114,19 @@ terminal: it asks for the MySQL and Keycloak admin passwords and never stores th
 
 ```bash
 export KEYCLOAK_HOME=/path/to/keycloak-26.x            # the directory containing bin/kcadm.sh
-infra/local/native/setup.sh                            # prepare, mysql, keycloak, platform, rabbitmq, env, check
+export ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096            # only for Keycloak 26.2.x (see below)
+infra/local/native/setup.sh                            # prepare, mysql, platform, rabbitmq, env
 # Defaults: MySQL 127.0.0.1:3306 as root, Keycloak http://localhost:8080 as admin; override with
 # ROLLINGSTONE_MYSQL_PORT, ROLLINGSTONE_MYSQL_ADMIN, ROLLINGSTONE_KEYCLOAK_URL, ROLLINGSTONE_KEYCLOAK_ADMIN.
 # RabbitMQ: localhost:5672 through rabbitmqctl; override with ROLLINGSTONE_RABBITMQ_PORT, ROLLINGSTONE_RABBITMQCTL.
+
+# Tenants are provisioned by rollingstone-tenant-service, never imported (Phase 3a §2.2, §3.1).
+SPRING_PROFILES_ACTIVE=local java -jar \
+  services/rollingstone-tenant-service/target/rollingstone-tenant-service-0.1.0-SNAPSHOT.jar         # :8092, actuator :8093
+infra/local/api/tenant-api.sh provision tenant-a "Synthetic Tenant A"   # signs you in as a platform operator
+infra/local/api/tenant-api.sh provision tenant-b "Synthetic Tenant B"
+infra/local/native/setup.sh keycloak                   # stand-in workload clients (inbound, wave planning)
+infra/local/native/setup.sh check
 
 SPRING_PROFILES_ACTIVE=local java -jar \
   services/rollingstone-inventory-service/target/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar   # :8090, actuator :8091
@@ -129,19 +140,33 @@ curl -H "Authorization: Bearer $TOKEN" "http://localhost:8090/v1/inventory/avail
 ```
 
 What it changes on your servers:
-- **MySQL:** a `rollingstone_inventory` schema with two TLS-only users: `rs_inventory_app` (DML only) and
-  `rs_inventory_migrator` (DDL).
+- **MySQL:** the schemas `rollingstone_inventory` and `rollingstone_tenant`, each with two TLS-only users: a DML-only
+  runtime user (`rs_inventory_app`, `rs_tenant_app`) and a DDL user for Flyway (`rs_inventory_migrator`,
+  `rs_tenant_migrator`).
 - **Keycloak:**
-  - the realms `rollingstone-tenant-a`, `rollingstone-tenant-b` and `rollingstone-platform`;
+  - the `rollingstone-platform` realm, with synthetic platform operators in
+    `infra/keycloak/.generated/platform-users.env`. A passkey is registered at first sign-in;
   - in `master`, one client, `rollingstone-tenant-provisioner`. Its service account holds `create-realm` only
-    (`setup.sh platform`; DEV-12).
+    (`setup.sh platform`; DEV-12). Keycloak makes it administrator of the realms it creates, and of no others;
+  - the tenant realms, created by the tenant service when you provision them. The `keycloak` step then adds the
+    stand-in workload clients for services that do not exist yet, from the rendered template.
 
   Nothing else in `master` is changed.
-Re-import the realms after a template change with `ROLLINGSTONE_REPLACE_REALMS=1 infra/local/native/setup.sh keycloak`.
-Keycloak 26.2.x rejects the template's RSA 3072 realm key (HTTP 500 on import); for such a release, set
-`ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096` (the only value allowed, so the key is never weaker than the template's).
-To remove everything: `DROP DATABASE rollingstone_inventory; DROP USER rs_inventory_app, rs_inventory_migrator;`,
-delete the three realms, and delete the `rollingstone-tenant-provisioner` client from `master`.
+
+**Existing local setups.** Tenant realms imported by an earlier version of `setup.sh` are no longer trusted: every
+service now trusts a tenant only after the tenant service activates it. Delete them with
+`ROLLINGSTONE_REPLACE_REALMS=1 infra/local/native/setup.sh keycloak`, then provision them as above. Re-run the
+`prepare`, `mysql` and `env` steps first: they add the tenant service's passwords, users and settings.
+
+Keycloak 26.2.x rejects the template's RSA 3072 realm key (HTTP 500 on import). For such a release, set
+`ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096`. It is the only value allowed, so the key is never weaker than the template's.
+It applies to the platform realm and, through the `env` step, to every realm the tenant service provisions.
+To remove everything: `DROP DATABASE rollingstone_inventory; DROP DATABASE rollingstone_tenant;` and
+`DROP USER rs_inventory_app, rs_inventory_migrator, rs_tenant_app, rs_tenant_migrator;`, delete the realms, and
+delete the `rollingstone-tenant-provisioner` client from `master`.
+
+The Compose stack does not yet create the provisioner client, so provisioning runs on the native stack until Phase 3a
+section 9 (docs/plan/PHASE-3A-SAAS-FOUNDATION.md §3.1).
 
 ### Running from IntelliJ IDEA (Community Edition is enough)
 
@@ -149,9 +174,10 @@ delete the three realms, and delete the `rollingstone-tenant-provisioner` client
 2. **SDK:** `File > Project Structure > Project`: SDK = a JDK 21 (Temurin 21 recommended), language level 21.
 3. **Build:** in the Maven tool window run `Rollingstone build > Lifecycle > install` once (or
    `./mvnw -B -ntp install -DskipTests` in a terminal), so the starters are installed for the service module.
-4. **Run:** pick the shared run configuration **Rollingstone inventory service (local)** (from `.run/`) and press Run.
-   It starts from the repository root with the `local` profile and reads
-   `infra/local/.generated/rollingstone-inventory-service.properties`, written by `infra/local/native/setup.sh env`.
+4. **Run:** start **Rollingstone tenant service (local)** first, then **Rollingstone inventory service (local)**
+   (shared run configurations in `.run/`). Each reads its own file in `infra/local/.generated/`.
+   Both start from the repository root with the `local` profile. Their files are written by
+   `infra/local/native/setup.sh env`. A service is ready only once it has read the tenant stream.
    Health: http://localhost:8091/actuator/health. API: http://localhost:8090/v1/inventory/...
 5. **Call it:** `TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)`, then curl as above.
 6. **Tests:** unit tests run from the IDE as usual. The `*IT` classes need Docker running (Testcontainers starts

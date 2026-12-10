@@ -20,7 +20,8 @@ import com.rollingstone.test.containers.RollingstoneRabbitMq;
 /**
  * The broker enforces least privilege for the inventory service's own user, exactly as
  * {@code infra/rabbitmq/definitions.json.tmpl} declares it: it may publish to its own exchange and nothing else. It
- * cannot declare topology, publish to another exchange, read any queue or stream, or touch the audit archive. The
+ * cannot declare topology, publish to another exchange, read any queue or stream other than the tenant stream (its
+ * trusted-issuer allowlist, Phase 3a §2.2; see BrokerTopologyIT), or touch the audit archive. The
  * broker has no "guest" user. Each refusal comes from RabbitMQ itself (ACCESS_REFUSED, AMQP reply code 403).
  *
  * <p>Implements: FEDRAMP §8 "Messaging" (ACLs), §12 "Messaging" (authenticated clients, topic/queue permissions);
