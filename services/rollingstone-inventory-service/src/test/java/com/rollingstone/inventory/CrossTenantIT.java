@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpResponse;
 import java.time.Instant;
-import java.util.UUID;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -13,15 +12,12 @@ import org.springframework.context.ApplicationContext;
 
 import tools.jackson.databind.JsonNode;
 
-import com.rollingstone.inventory.events.EventEnvelope;
-import com.rollingstone.inventory.events.OutboxStore;
 import com.rollingstone.inventory.idempotency.IdempotencyStore;
 import com.rollingstone.inventory.persistence.BalanceSql;
 import com.rollingstone.inventory.persistence.InventoryBalanceRepository;
 import com.rollingstone.inventory.persistence.LedgerSql;
 import com.rollingstone.inventory.persistence.ReservationRepository;
 import com.rollingstone.tenant.TenantKey;
-import com.rollingstone.tenant.TenantPartition;
 import com.rollingstone.test.crosstenant.AsTenant;
 import com.rollingstone.test.crosstenant.CrossTenantCoverage;
 import com.rollingstone.test.crosstenant.CrossTenantTest;
@@ -60,9 +56,6 @@ class CrossTenantIT extends InventoryITBase {
 
     @Autowired
     IdempotencyStore idempotencyStore;
-
-    @Autowired
-    OutboxStore outboxStore;
 
     @CrossTenantTest(endpoints = "GET /v1/inventory/availability")
     void availabilityShowsOnlyTheCallersStock() {
@@ -158,18 +151,6 @@ class CrossTenantIT extends InventoryITBase {
         idempotencyStore.complete(B, "test", shared, 200, "{\"tenant\":\"b\"}", null);
         assertThat(idempotencyStore.find(A, "test", shared)).get().extracting(IdempotencyStore.Record::body)
                 .asString().contains("\"a\"");
-    }
-
-    @CrossTenantTest(sqlAccess = { "OutboxStore#append", "OutboxStore#lockPending", "OutboxStore#markPublished" })
-    void outboxPartitionsAreBoundToTheirTenant() {
-        EventEnvelope event = new EventEnvelope(UUID.randomUUID().toString(), "Test", 1, "tenant-a", "WH-1", "Test",
-                UUID.randomUUID().toString(), 0, Instant.now(), null, null, java.util.Map.of());
-        outboxStore.append(A, event, JSON.writeValueAsString(event));
-        long id = jdbc.sql("SELECT id FROM outbox WHERE event_id = ?").param(event.eventId()).query(Long.class).single();
-        assertThat(outboxStore.lockPending(TenantPartition.of(B), 1000)).noneMatch(row -> row.id() == id);
-        outboxStore.markPublished(TenantPartition.of(B), id, Instant.now());
-        assertThat(count("SELECT COUNT(*) FROM outbox WHERE id = ? AND published_at IS NULL", id)).isEqualTo(1);
-        jdbc.sql("UPDATE outbox SET published_at = NOW(6) WHERE id = ?").param(id).update();
     }
 
     @Test

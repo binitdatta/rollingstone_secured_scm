@@ -15,7 +15,6 @@ import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.DefaultConsumer;
 import com.rabbitmq.client.PossibleAuthenticationFailureException;
 
-import com.rollingstone.inventory.events.InventoryOutboxRelay;
 import com.rollingstone.test.containers.RollingstoneRabbitMq;
 
 /**
@@ -41,7 +40,7 @@ class BrokerPermissionsIT {
         try (Connection connection = inventory(RollingstoneRabbitMq.BUSINESS_VHOST).newConnection();
                 Channel channel = connection.createChannel()) {
             channel.confirmSelect();
-            channel.basicPublish(InventoryOutboxRelay.EXCHANGE, "tenant-a.PermissionProbe", true,
+            channel.basicPublish("rollingstone.inventory.events", "tenant-a.PermissionProbe", true,
                     new AMQP.BasicProperties.Builder().deliveryMode(2).build(), "{}".getBytes(StandardCharsets.UTF_8));
             assertThat(channel.waitForConfirms(10_000)).isTrue();
         }

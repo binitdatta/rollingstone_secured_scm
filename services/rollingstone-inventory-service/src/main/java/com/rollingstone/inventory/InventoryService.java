@@ -5,13 +5,10 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import tools.jackson.databind.json.JsonMapper;
 
 import com.rollingstone.audit.Audited;
 import com.rollingstone.inventory.api.InventoryDtos.AvailabilityResponse;
@@ -23,15 +20,14 @@ import com.rollingstone.inventory.api.InventoryDtos.ReservationResponse;
 import com.rollingstone.inventory.domain.InventoryBalance;
 import com.rollingstone.inventory.domain.InventoryProblems;
 import com.rollingstone.inventory.domain.Reservation;
-import com.rollingstone.inventory.events.EventEnvelope;
-import com.rollingstone.inventory.events.OutboxStore;
+import com.rollingstone.inventory.events.InventoryEvents;
 import com.rollingstone.inventory.persistence.BalanceSql;
 import com.rollingstone.inventory.persistence.InventoryBalanceRepository;
 import com.rollingstone.inventory.persistence.LedgerSql;
 import com.rollingstone.inventory.persistence.ReservationRepository;
+import com.rollingstone.messaging.outbox.DomainEvents;
 import com.rollingstone.security.token.RollingstoneAuthenticationToken;
 import com.rollingstone.security.token.RollingstonePrincipal;
-import com.rollingstone.security.web.CorrelationId;
 import com.rollingstone.tenant.TenantContext;
 import com.rollingstone.tenant.TenantGuard;
 import com.rollingstone.tenant.TenantKey;
@@ -50,23 +46,21 @@ public class InventoryService {
 
     private final BalanceSql balances;
     private final LedgerSql ledger;
-    private final OutboxStore outbox;
+    private final DomainEvents events;
     private final InventoryBalanceRepository balanceRepository;
     private final ReservationRepository reservations;
     private final TenantGuard tenantGuard;
-    private final JsonMapper json;
     private final Clock clock;
 
-    public InventoryService(BalanceSql balances, LedgerSql ledger, OutboxStore outbox,
+    public InventoryService(BalanceSql balances, LedgerSql ledger, DomainEvents events,
             InventoryBalanceRepository balanceRepository, ReservationRepository reservations, TenantGuard tenantGuard,
-            JsonMapper json, Clock clock) {
+            Clock clock) {
         this.balances = balances;
         this.ledger = ledger;
-        this.outbox = outbox;
+        this.events = events;
         this.balanceRepository = balanceRepository;
         this.reservations = reservations;
         this.tenantGuard = tenantGuard;
-        this.json = json;
         this.clock = clock;
     }
 
@@ -97,8 +91,8 @@ public class InventoryService {
         payload.put("uom", request.uom());
         payload.put("onHand", after.onHand());
         payload.put("reference", request.reference());
-        publish(tenant, EventEnvelope.INVENTORY_RECEIVED, request.warehouseId(), "InventoryBalance", balanceId,
-                after.version(), causationId, payload, now);
+        publish(tenant, InventoryEvents.INVENTORY_RECEIVED, request.warehouseId(), "InventoryBalance", balanceId,
+                after.version(), causationId, payload);
         return new ReceiptResponse(transactionId, balanceId, request.quantity(), after.onHand(), after.reserved(),
                 after.available());
     }
@@ -151,8 +145,8 @@ public class InventoryService {
         payload.put("shortfall", reservation.getShortfall());
         payload.put("uom", balance.getUom());
         payload.put("demandReference", reservation.getDemandReference());
-        publish(tenant, EventEnvelope.INVENTORY_ALLOCATED, balance.getWarehouseId(), "Reservation", reservation.getId(),
-                reservation.getVersion(), idempotencyKey, payload, now);
+        publish(tenant, InventoryEvents.INVENTORY_ALLOCATED, balance.getWarehouseId(), "Reservation", reservation.getId(),
+                reservation.getVersion(), idempotencyKey, payload);
         return view(reservation);
     }
 
@@ -201,11 +195,9 @@ public class InventoryService {
     }
 
     private void publish(TenantKey tenant, String type, String facility, String aggregateType, String aggregateId,
-            long aggregateVersion, String causationId, Map<String, Object> payload, Instant now) {
-        EventEnvelope envelope = new EventEnvelope(UUID.randomUUID().toString(), type, 1, tenant.value(), facility,
-                aggregateType, aggregateId, aggregateVersion, now, CorrelationId.current().orElse(null), causationId,
-                payload);
-        outbox.append(tenant, envelope, json.writeValueAsString(envelope));
+            long aggregateVersion, String causationId, Map<String, Object> payload) {
+        // Written to the outbox in this transaction; the starter's relay publishes it (WMS §17; ADR-0005).
+        events.append(tenant, type, facility, aggregateType, aggregateId, aggregateVersion, causationId, payload);
     }
 
     private static RollingstonePrincipal caller() {

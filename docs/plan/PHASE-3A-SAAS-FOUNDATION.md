@@ -94,6 +94,15 @@ All are free on your Mac today (checked 2026-12-10).
   - tenant validation on consumption (FEDRAMP §8 "Messaging"): the envelope's tenant must be a registered, active tenant, otherwise the event goes to the consumer's dead-letter queue and an audit event is raised;
   - one quorum queue per consumer with a single active consumer, a delivery limit and a dead-letter queue (ADR-0005), plus a replay command that re-reads the context's stream.
 - **Projections:** a small base for "full-state changed" events, keyed by tenant and aggregate ID, ignoring older aggregate versions.
+- **Built (section 1, 2026-12-10):**
+  - the outbox, relay and envelope;
+  - the inbox, with checks of exchange, publisher (`user_id`), envelope and tenant before any work: refused events
+    are dead-lettered and audited;
+  - full-state projections;
+  - the topology for the four new contexts.
+
+  The **replay command** moves to section 3, with its first real use: the issuer allowlist read from the tenant
+  stream (§2.2).
 - Exchanges, streams and queues follow ADR-0005: `rollingstone.<context>.events`, routing key `<tenant>.<EventType>`. RabbitMQ has no log compaction, so reference-data streams (tenant, access, facility, master data) keep unlimited retention, or the owner offers a snapshot API (decided with D1). Every new user, queue and permission goes into `infra/rabbitmq/definitions.json.tmpl` with a permissions test.
 
 ### 2.2 Issuer allowlist from the tenant registry (DEV-03)
@@ -270,3 +279,4 @@ Every service gets:
 | 2026-12-10 | Created. Proposed for approval with decisions D1–D7. |
 | 2026-12-10 | DEV-13: RabbitMQ replaces Kafka (deltas, entry conditions, ports, §2.1, §2.2, §5, AC11, build order). The policy-engine ADR in D2 is renumbered ADR-0006, since ADR-0005 now records the broker design. Node and RabbitMQ installs avoid Homebrew (Intel Mac). |
 | 2026-12-10 | Approved. Decisions D1–D7 recorded in §0 (D6: Keycloak stays 26.2.5). Node 24.24.0 installed. |
+| 2026-12-10 | Section 1 built: `rollingstone-messaging-starter`, inventory moved onto it, topology and users for the tenant, access, facility and master-data contexts. Stream replay moved to section 3. |

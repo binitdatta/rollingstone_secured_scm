@@ -1,7 +1,9 @@
-package com.rollingstone.inventory.events;
+package com.rollingstone.messaging;
 
 import java.time.Instant;
-import java.util.Map;
+import java.util.regex.Pattern;
+
+import tools.jackson.databind.JsonNode;
 
 /**
  * The WMS §17 event envelope: event ID, type, schema version, tenant, facility, aggregate ID and version, timestamp,
@@ -21,8 +23,8 @@ public record EventEnvelope(
         Instant occurredAt,
         String correlationId,
         String causationId,
-        Map<String, Object> payload) {
+        JsonNode payload) {
 
-    public static final String INVENTORY_RECEIVED = "InventoryReceived";
-    public static final String INVENTORY_ALLOCATED = "InventoryAllocated";
+    /** Event types are PascalCase names (WMS §17), safe to use in a routing key. */
+    public static final Pattern EVENT_TYPE = Pattern.compile("[A-Z][A-Za-z0-9]{1,63}");
 }

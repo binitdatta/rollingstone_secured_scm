@@ -1,6 +1,7 @@
 -- Reference DDL for the audit outbox every service includes in its own Flyway migrations (each service owns its
 -- schema, WMS §18). Audit events are written here in the same transaction as the business change, then relayed to
--- the rollingstone.audit.v1 topic for rollingstone-audit-service (MAP row 24).
+-- the rollingstone.audit exchange of the rollingstone-audit vhost, for rollingstone-audit-service (MAP row 24;
+-- ADR-0005).
 -- tenant_id is NULL only for events of callers that never authenticated (e.g. a 401).
 -- Implements: FEDRAMP §10; WMS §15 "Audit"; docs/plan/PHASE-2-FOUNDATION.md §2.4 "Transport"
 CREATE TABLE audit_outbox (

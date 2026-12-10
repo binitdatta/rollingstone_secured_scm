@@ -22,6 +22,7 @@
     <module>starters/rollingstone-tenant-starter</module>
     <module>starters/rollingstone-tenant-test</module>
     <module>starters/rollingstone-audit-starter</module>
+    <module>starters/rollingstone-messaging-starter</module>
     <module>services/rollingstone-inventory-service</module>
   </modules>
 

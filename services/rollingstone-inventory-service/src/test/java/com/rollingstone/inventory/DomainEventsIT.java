@@ -24,7 +24,7 @@ import com.rabbitmq.client.Envelope;
 
 import tools.jackson.databind.JsonNode;
 
-import com.rollingstone.inventory.events.InventoryOutboxRelay;
+import com.rollingstone.messaging.outbox.OutboxRelay;
 import com.rollingstone.test.containers.RollingstoneRabbitMq;
 
 /**
@@ -36,7 +36,7 @@ import com.rollingstone.test.containers.RollingstoneRabbitMq;
 class DomainEventsIT extends InventoryITBase {
 
     @Autowired
-    InventoryOutboxRelay relay;
+    OutboxRelay relay;
 
     /** The consumer pattern WMS §17 requires: remember processed event IDs, apply each event once. */
     static final class IdempotentConsumerStub {

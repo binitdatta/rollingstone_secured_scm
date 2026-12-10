@@ -70,7 +70,7 @@ abstract class InventoryITBase {
         registry.add("rollingstone.security.trusted-issuers[1].tenant-key", () -> "tenant-b");
         registry.add("rollingstone.security.trusted-issuers[1].issuer-uri", () -> RollingstoneKeycloak.issuer("tenant-b"));
         registry.add("rollingstone.audit.relay-enabled", () -> "true");
-        registry.add("rollingstone.inventory.outbox.relay-enabled", () -> "false");
+        registry.add("rollingstone.messaging.outbox.relay-enabled", () -> "false");
         registry.add("server.port", () -> "0");
         registry.add("management.server.port", () -> "0");
     }

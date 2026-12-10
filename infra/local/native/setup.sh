@@ -127,6 +127,23 @@ PY
   done
 }
 
+# The bounded contexts with an event stream and a service user in infra/rabbitmq/definitions.json.tmpl.
+RABBITMQ_CONTEXTS="inventory tenant access facility masterdata"
+
+# True once the asynchronous import has created the audit archive, every context's stream and every service user's
+# permissions.
+rabbitmq_imported() {
+  local queues context
+  "$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null | grep -qx rollingstone.audit.archive \
+    || return 1
+  queues=$("$RABBITMQCTL" list_queues -p rollingstone name --silent 2>/dev/null) || return 1
+  for context in $RABBITMQ_CONTEXTS; do
+    echo "$queues" | grep -qx "rollingstone.$context.events.stream" || return 1
+    "$RABBITMQCTL" list_user_permissions "rollingstone-$context-service" --silent 2>/dev/null \
+      | grep -q '^rollingstone[[:space:]]' || return 1
+  done
+}
+
 rabbitmq_step() {
   [ -x "$RABBITMQCTL" ] || die "rabbitmqctl not found; set ROLLINGSTONE_RABBITMQCTL"
   [ -f "$GEN/rabbitmq/definitions.json" ] || die "run the prepare step first"
@@ -136,16 +153,13 @@ rabbitmq_step() {
   "$RABBITMQCTL" import_definitions "$GEN/rabbitmq/definitions.json"
   # The import runs asynchronously in the broker: wait until the topology and permissions are really there.
   local tries=0
-  until "$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null | grep -qx rollingstone.audit.archive \
-      && "$RABBITMQCTL" list_queues -p rollingstone name --silent 2>/dev/null | grep -qx rollingstone.inventory.events.stream \
-      && "$RABBITMQCTL" list_user_permissions rollingstone-inventory-service --silent 2>/dev/null \
-           | grep -q '^rollingstone[[:space:]]'; do
+  until rabbitmq_imported; do
     tries=$((tries + 1))
     [ "$tries" -le 30 ] || die "the import did not complete within 30 seconds; check the RabbitMQ log"
     sleep 1
   done
-  echo "rabbitmq: verified: vhosts rollingstone and rollingstone-audit, the inventory event stream, the audit archive,"
-  echo "          and user rollingstone-inventory-service (write to its own exchanges only)"
+  echo "rabbitmq: verified: vhosts rollingstone and rollingstone-audit, the audit archive, and for each of"
+  echo "          $RABBITMQ_CONTEXTS: its event stream and its service user (write to its own exchanges only)"
   if "$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}' | grep -qx guest; then
     echo "rabbitmq: note: your broker still has the 'guest' user. RabbitMQ allows it from localhost only; Rollingstone"
     echo "          never uses it. Delete it with: $RABBITMQCTL delete_user guest"
@@ -197,8 +211,11 @@ check_step() {
     fi
   done
   if [ -x "$RABBITMQCTL" ]; then
-    echo "check: broker permissions of rollingstone-inventory-service (vhost, configure, write, read)"
-    "$RABBITMQCTL" list_user_permissions rollingstone-inventory-service --silent
+    local context
+    for context in $RABBITMQ_CONTEXTS; do
+      echo "check: broker permissions of rollingstone-$context-service (vhost, configure, write, read)"
+      "$RABBITMQCTL" list_user_permissions "rollingstone-$context-service" --silent
+    done
   fi
 }
 

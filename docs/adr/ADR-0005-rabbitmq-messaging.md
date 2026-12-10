@@ -45,8 +45,11 @@
   - `x-delivery-limit`, so a poison message cannot loop forever;
   - a dead-letter exchange and queue `rollingstone.<context>.events.<consumer>.dead`, with `at-least-once` dead-lettering.
   
-  The consumer acknowledges only after its inbox transaction commits. Duplicates are discarded by event ID, and the
-  envelope's tenant is validated against the tenant registry before any work (FEDRAMP §8 "validate tenant on consumption").
+  The consumer acknowledges only after its inbox transaction commits. Duplicates are discarded by event ID. Before any
+  work it checks the exchange, the publisher (`user_id`, section 4), the envelope's ID and type against the message
+  properties, and that the envelope's tenant, the `tenant` header and the routing key agree and name a registered
+  tenant (FEDRAMP §8 "validate tenant on consumption"). A message that fails a check is dead-lettered and audited.
+  `rollingstone-messaging-starter` implements all of this.
 - **Audit:** exchange `rollingstone.audit` (routing key = tenant, or `unauthenticated`) bound to the quorum queue
   `rollingstone.audit.archive`, read by `rollingstone-audit-service` (Phase 3b). It has no length limit, so audit
   events are never dropped. Dead letters go to `rollingstone.audit.dead`.
@@ -56,8 +59,13 @@
 - Messages are **persistent** and **mandatory**, with **publisher confirms** (correlated). A row is marked published
   only when the broker **confirmed** the message **and did not return it** as unroutable. Anything else throws, the
   row stays in the outbox, the relay retries, and the failure counter and health indicator raise the alert.
-- Properties: `message_id` = event ID, `type` = event type, `app_id` = service, `content_type` = JSON, headers
-  `tenant`, `aggregate_id`, `schema_version`. The body is the WMS §17 envelope, unchanged.
+- Properties: `message_id` = event ID, `type` = event type, `app_id` = service, `user_id` = the publishing broker
+  user, `content_type` = JSON, headers `tenant`, `aggregate_id`, `schema_version`. The body is the WMS §17 envelope,
+  unchanged.
+- **`user_id` names the publisher, verified by the broker:** RabbitMQ refuses a message whose `user_id` differs from
+  the authenticated user (`PRECONDITION_FAILED`). Consumers refuse any event whose `user_id` is not the owning
+  service of its context (DEV-08), so even a user with write access to an exchange (the broker administrator)
+  cannot pass off an event as another service's.
 - **Order:** a relay publishes one tenant at a time, oldest first, waiting for each confirm, so an aggregate's
   events reach the broker in the order they were written.
 
@@ -70,7 +78,8 @@
   - `write` covers only its own exchange(s) and `rollingstone.audit`;
   - `read` covers only its own consumer queues.
 - Loading definitions at boot means the broker seeds **no `guest` user and no `/` vhost**.
-- `BrokerPermissionsIT` proves each refusal against the real broker.
+- `BrokerTopologyIT` (every service user) and `BrokerPermissionsIT` (inventory, in depth) prove each refusal against
+  the real broker; `BrokerTemplateTest` checks the file itself.
 
 ### 6. Ordering and scale
 Single active consumer caps each consumer queue at one active instance. When a consumer needs parallelism, the
@@ -101,3 +110,4 @@ choice between the consistent-hash exchange and super streams (both partition by
 |---|---|
 | 2026-12-10 | Accepted. |
 | 2026-12-10 | Section 3: reference-data streams keep events without an age limit (Phase 3a decision D1; WMS §17 revision R6). |
+| 2026-12-10 | Sections 3–5: `user_id` on every event and the consumer's checks before any work (Phase 3a section 1, `rollingstone-messaging-starter`). |
