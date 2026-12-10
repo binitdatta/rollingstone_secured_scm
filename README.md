@@ -20,7 +20,7 @@ platform/rollingstone-parent    build rules: Java 21, Enforcer bans, SBOM, SpotB
 starters/                       shared security, tenant, audit starters and the cross-tenant test kit
 services/                       Spring Boot services (one owning service per bounded context, DEV-08)
 agents/                         Python uv workspace for chatbots and AI employees (reserved in Phase 2)
-infra/local                     Docker Compose local stack and bootstrap script
+infra/local                     Docker Compose local stack, bootstrap, native setup (native/), API scripts (api/)
 infra/keycloak                  realm template and renderer
 security/                       approved scan exceptions and scanner configuration
 scripts/                        repository checks used by CI
@@ -61,6 +61,18 @@ Everything `bootstrap.sh` generates is git-ignored:
 Keycloak runs in non-FIPS dev mode over HTTP on localhost (ADR-0001; G21). *Production:* FIPS strict mode, TLS and
 a separate federal deployment. MySQL requires TLS for every connection.
 
+### Local ports
+
+Every service has its own fixed pair of ports, so services, Keycloak and MySQL can all run at once. Port 8080 is
+never used by a Rollingstone service: it is left for a developer's own Keycloak.
+
+| What | Port |
+|---|---|
+| Your own MySQL / Keycloak (native setup) | 3306 / 8080 |
+| Compose MySQL / Keycloak | 3307 / 8180 |
+| `rollingstone-inventory-service` API / actuator | 8090 / 8091 |
+| Next services | 8092 / 8093, 8094 / 8095, … (assigned in each phase plan) |
+
 ### Inventory service on the local stack
 
 `rollingstone-inventory-service` (MAP row 8) runs against the stack with the `local` profile. Flyway migrates as
@@ -68,20 +80,73 @@ a separate federal deployment. MySQL requires TLS for every connection.
 
 ```bash
 ./mvnw -B -ntp install -DskipTests
-cd services/rollingstone-inventory-service/target
-java -Djarmode=tools -jar rollingstone-inventory-service-0.1.0-SNAPSHOT.jar extract --destination extracted
-set -a; . ../../../infra/local/.env.local; set +a
-SPRING_PROFILES_ACTIVE=local java -jar extracted/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar
-# API on :8080, actuator on :8081
+set -a; . infra/local/.env.local; set +a
+SPRING_PROFILES_ACTIVE=local java -jar services/rollingstone-inventory-service/target/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar
+# API on :8090, actuator on :8091
 ```
 
-Run the **extracted** layout, not the fat jar: BC-FIPS checks its own module checksum at startup and cannot do so
-from inside a nested jar, so the fat jar exits with `Module checksum failed`. The Jib image already holds every
-dependency as a plain jar.
+The jar needs the `target/fips-lib/` folder next to it. BC-FIPS checks a checksum of its own jar at startup and must
+stay a separate, unmodified jar file, so the build keeps it out of the fat jar, copies it to `fips-lib/` and references
+it from the jar manifest (`rollingstone-service` profile in `rollingstone-parent`). Copy both together if you move
+the jar. The Jib image holds every dependency as a plain jar and is unaffected.
+
+The `local` profile must be given explicitly. A service started without a profile refuses to start, so a production
+deployment can never fall back to local settings such as localhost Keycloak issuers.
 
 Get a workload token with `private_key_jwt` using a key from `infra/local/.generated/keys/<tenant>/` (see
 `KeycloakTokens.clientAssertion` in `rollingstone-tenant-test`). Kafka is not part of the local stack, so the event
 and audit relays are off and events stay in their outboxes. *Production:* relays on, Kafka over TLS (ADR-0003).
+
+### Using your own MySQL and Keycloak (no Docker)
+
+If you already run MySQL 8 and a standalone Keycloak 26 on your machine, `infra/local/native/setup.sh` provisions them
+from the same templates, keys and generated passwords as the Compose stack. Run it in your own terminal: it asks for
+the MySQL and Keycloak admin passwords and never stores them. Integration tests still use Testcontainers (Docker).
+
+```bash
+export KEYCLOAK_HOME=/path/to/keycloak-26.x            # the directory containing bin/kcadm.sh
+infra/local/native/setup.sh                            # prepare, mysql, keycloak, env, check
+# Defaults: MySQL 127.0.0.1:3306 as root, Keycloak http://localhost:8080 as admin; override with
+# ROLLINGSTONE_MYSQL_PORT, ROLLINGSTONE_MYSQL_ADMIN, ROLLINGSTONE_KEYCLOAK_URL, ROLLINGSTONE_KEYCLOAK_ADMIN.
+
+SPRING_PROFILES_ACTIVE=local java -jar \
+  services/rollingstone-inventory-service/target/rollingstone-inventory-service-0.1.0-SNAPSHOT.jar   # :8090, actuator :8091
+# or: SPRING_PROFILES_ACTIVE=local ./mvnw -B -ntp -pl services/rollingstone-inventory-service spring-boot:run
+
+infra/local/api/inventory-api.sh                       # token, then POST a receipt and GET availability
+infra/local/api/inventory-api.sh --sku SKU-1 --quantity 25 --tenant tenant-b
+
+TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:8090/v1/inventory/availability?warehouseId=WH-1&sku=SKU-1"
+```
+
+What it changes on your servers: a `rollingstone_inventory` schema with the users `rs_inventory_app` (DML only) and
+`rs_inventory_migrator` (DDL), both TLS-only; and the realms `rollingstone-tenant-a` and `rollingstone-tenant-b`.
+Re-import the realms after a template change with `ROLLINGSTONE_REPLACE_REALMS=1 infra/local/native/setup.sh keycloak`.
+Keycloak 26.2.x rejects the template's RSA 3072 realm key (HTTP 500 on import); for such a release, set
+`ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096` (the only value allowed, so the key is never weaker than the template's).
+To remove everything: `DROP DATABASE rollingstone_inventory; DROP USER rs_inventory_app, rs_inventory_migrator;` and
+delete the two realms.
+
+### Running from IntelliJ IDEA (Community Edition is enough)
+
+1. **Open** the repository root (`File > Open`, select the folder) and let IntelliJ import it as a Maven project.
+2. **SDK:** `File > Project Structure > Project`: SDK = a JDK 21 (Temurin 21 recommended), language level 21.
+3. **Build:** in the Maven tool window run `Rollingstone build > Lifecycle > install` once (or
+   `./mvnw -B -ntp install -DskipTests` in a terminal), so the starters are installed for the service module.
+4. **Run:** pick the shared run configuration **Rollingstone inventory service (local)** (from `.run/`) and press Run.
+   It starts from the repository root with the `local` profile and reads
+   `infra/local/.generated/rollingstone-inventory-service.properties`, written by `infra/local/native/setup.sh env`.
+   Health: http://localhost:8091/actuator/health. API: http://localhost:8090/v1/inventory/...
+5. **Call it:** `TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)`, then curl as above.
+6. **Tests:** unit tests run from the IDE as usual. The `*IT` classes need Docker running (Testcontainers starts
+   MySQL 8.4, Keycloak 26.8.2 and Kafka); run them with `./mvnw verify` or from the IDE.
+
+The IDE runs with dependency jars from `~/.m2`, so BC-FIPS passes its self-check there too.
+
+Version parity: the specs pin MySQL 8.4 LTS and Keycloak 26.x on the latest patch (DEV-01), and the tests run
+MySQL 8.4 and Keycloak 26.8.2. Other 8.x or 26.x versions are fine for trying things out, but results are only
+authoritative on the pinned versions.
 
 ## CI
 

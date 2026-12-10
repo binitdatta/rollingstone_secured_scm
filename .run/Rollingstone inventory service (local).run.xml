@@ -1,0 +1,19 @@
+<!--
+  Shared IntelliJ run configuration (works in Community Edition). Starts rollingstone-inventory-service with the
+  "local" profile from the repository root, so it reads infra/local/.generated/rollingstone-inventory-service.properties
+  (written by infra/local/native/setup.sh; git-ignored). No secrets are stored here.
+  Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1
+-->
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Rollingstone inventory service (local)" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.rollingstone.inventory.RollingstoneInventoryServiceApplication" />
+    <module name="rollingstone-inventory-service" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <envs>
+      <env name="SPRING_PROFILES_ACTIVE" value="local" />
+    </envs>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

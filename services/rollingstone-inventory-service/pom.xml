@@ -84,8 +84,8 @@
           <container>
             <mainClass>com.rollingstone.inventory.RollingstoneInventoryServiceApplication</mainClass>
             <ports>
-              <port>8080</port>
-              <port>8081</port>
+              <port>8090</port>
+              <port>8091</port>
             </ports>
           </container>
         </configuration>

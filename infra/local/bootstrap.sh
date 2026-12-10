@@ -28,7 +28,10 @@ if [ "${1:-}" = "--force" ]; then
 fi
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "bootstrap: $1 is required ($2)" >&2; exit 1; }; }
-need docker "Docker Desktop or Docker Engine with Compose v2"
+# infra/local/native/setup.sh sets ROLLINGSTONE_NATIVE=1: it uses a developer's own MySQL and Keycloak, not Compose.
+if [ "${ROLLINGSTONE_NATIVE:-0}" != "1" ]; then
+  need docker "Docker Desktop or Docker Engine with Compose v2"
+fi
 need java "JDK 21"
 need openssl "used to generate local passwords and RSA keys"
 java_major=$(java -XshowSettings:properties -version 2>&1 | awk -F'= ' '/java.specification.version/ {print $2}')

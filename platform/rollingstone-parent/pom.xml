@@ -44,6 +44,7 @@
     <build-helper.version>3.6.1</build-helper.version>
     <resources-plugin.version>3.3.1</resources-plugin.version>
     <jar-plugin.version>3.4.2</jar-plugin.version>
+    <dependency-plugin.version>3.8.1</dependency-plugin.version>
     <install-plugin.version>3.1.4</install-plugin.version>
     <deploy-plugin.version>3.1.4</deploy-plugin.version>
   </properties>
@@ -117,9 +118,7 @@
           <groupId>org.springframework.boot</groupId>
           <artifactId>spring-boot-maven-plugin</artifactId>
           <version>${spring-boot.version}</version>
-          <!-- Services that declare this plugin get an executable jar (the parent is not spring-boot-starter-parent).
-               BC-FIPS verifies its own module checksum and cannot do so from inside a nested jar, so run the
-               extracted layout (java -Djarmode=tools -jar app.jar extract), as the Jib image does (DEV-01). -->
+          <!-- Services get an executable jar; see the rollingstone-service profile for how BC-FIPS is kept out of it. -->
           <executions>
             <execution>
               <id>repackage</id>
@@ -288,4 +287,85 @@ Banned dependency. See rollingstone-parent/pom.xml:
       </plugin>
     </plugins>
   </build>
+  <!--
+    rollingstone-service: active in every Spring Boot service (any module with src/main/resources/application.yml).
+    BC-FIPS verifies a checksum of its own jar at startup and must stay a separate, unmodified jar file; inside a Spring
+    Boot fat jar it is nested and fails with "Module checksum failed". So the BC-FIPS jars are left out of the fat jar,
+    copied to target/fips-lib/, and put on the JVM class path through the jar manifest. "java -jar target/<service>.jar"
+    then loads them as plain files. Jib images are unaffected (they hold every dependency as a plain jar).
+    Implements: DEV-01 (BC-FIPS 2.0.0, approved-only); FEDRAMP §7
+  -->
+  <profiles>
+    <profile>
+      <id>rollingstone-service</id>
+      <activation>
+        <file>
+          <exists>${basedir}/src/main/resources/application.yml</exists>
+        </file>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>${dependency-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>copy-fips-jars</id>
+                <phase>prepare-package</phase>
+                <goals>
+                  <goal>copy-dependencies</goal>
+                </goals>
+                <configuration>
+                  <includeGroupIds>org.bouncycastle</includeGroupIds>
+                  <includeArtifactIds>bc-fips,bctls-fips,bcutil-fips,bcpkix-fips</includeArtifactIds>
+                  <includeScope>runtime</includeScope>
+                  <stripVersion>true</stripVersion>
+                  <outputDirectory>${project.build.directory}/fips-lib</outputDirectory>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-jar-plugin</artifactId>
+            <configuration>
+              <!-- Always rebuild: otherwise an unchanged-classes jar is kept and packaging changes are silently lost. -->
+              <forceCreation>true</forceCreation>
+              <archive>
+                <manifestEntries>
+                  <!-- Relative to the jar's own location; entries for jars a service does not use are ignored. -->
+                  <Class-Path>fips-lib/bc-fips.jar fips-lib/bctls-fips.jar fips-lib/bcutil-fips.jar fips-lib/bcpkix-fips.jar</Class-Path>
+                </manifestEntries>
+              </archive>
+            </configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-maven-plugin</artifactId>
+            <configuration>
+              <excludes>
+                <exclude>
+                  <groupId>org.bouncycastle</groupId>
+                  <artifactId>bc-fips</artifactId>
+                </exclude>
+                <exclude>
+                  <groupId>org.bouncycastle</groupId>
+                  <artifactId>bctls-fips</artifactId>
+                </exclude>
+                <exclude>
+                  <groupId>org.bouncycastle</groupId>
+                  <artifactId>bcutil-fips</artifactId>
+                </exclude>
+                <exclude>
+                  <groupId>org.bouncycastle</groupId>
+                  <artifactId>bcpkix-fips</artifactId>
+                </exclude>
+              </excludes>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

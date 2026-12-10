@@ -29,11 +29,12 @@ spring:
       properties:
         enable.idempotence: true
 
+# Local port plan in README.md "Local ports": 8080 is left free for Keycloak, which developers often run there.
 server:
-  port: ${ROLLINGSTONE_INVENTORY_PORT:8080}
+  port: ${ROLLINGSTONE_INVENTORY_PORT:8090}
 management:
   server:
-    port: ${ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT:8081}
+    port: ${ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT:8091}
 
 rollingstone:
   security:
