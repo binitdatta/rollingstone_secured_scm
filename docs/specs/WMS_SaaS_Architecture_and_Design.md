@@ -29,19 +29,24 @@ Only the text in the table below differs from the PDF; everything else is the PD
 | R2 | 2026-12-09 | Version pins: MySQL 8.4 LTS, Java 25 LTS (conditional), Spring Boot 4.1.x / Spring Framework 7, Keycloak 26.x, Spring Security 7. MySQL has no row-level security, so tenant isolation in §02, §18 and §20 is enforced in the application, as `docs/specs/DEVIATIONS.md` DEV-02 requires. | DEV-01, DEV-02 |
 | R3 | 2026-12-09 | Quarkus removed: every adapter is a Spring Boot 4.1 service using the shared Rollingstone starters. | DEV-09; C7 |
 | R4 | 2026-12-09 | Java version settled at Java 21 LTS: BC-FIPS certificate #4743 (BC-FJA 2.0.0) lists Java 8, 11, 17 and 21, not 25. R2's "Java 25 LTS (conditional)" is replaced. | DEV-01; G18 |
+| R5 | 2026-12-10 | The message broker is RabbitMQ 4.x instead of Kafka. The §17 reliability requirements are unchanged; ADR-0005 says how RabbitMQ meets them. | DEV-13; O5 |
 
 | Location | Original text (PDF) | Text in this document | Rev. |
 |---|---|---|---|
-| §02 diagram, layer "Data and integration" (prose and Mermaid) | PostgreSQL \| Kafka \| Redis \| workflow orchestration | MySQL 8.4 LTS \| Kafka \| Redis \| workflow orchestration | R1, R2 |
-| §02 table, row "Data plane" | Transactional PostgreSQL, Kafka events, Redis cache, object storage and analytical projections. | Transactional MySQL 8.4 LTS, Kafka events, Redis cache, object storage and analytical projections. | R1, R2 |
+| §02 diagram, layer "Data and integration" (prose and Mermaid) | PostgreSQL \| Kafka \| Redis \| workflow orchestration | MySQL 8.4 LTS \| RabbitMQ \| Redis \| workflow orchestration | R1, R2, R5 |
+| §02 table, row "Data plane" | Transactional PostgreSQL, Kafka events, Redis cache, object storage and analytical projections. | Transactional MySQL 8.4 LTS, RabbitMQ events, Redis cache, object storage and analytical projections. | R1, R2, R5 |
+| §17 introduction | Use Kafka for business events and durable workflow orchestration for multi-domain operations. | Use RabbitMQ for business events and durable workflow orchestration for multi-domain operations. | R5 |
 | §20 table, row "Services" | Java 21, Spring Boot 3.5+, Spring Cloud Gateway, Quarkus for selected adapters. | Java 21 LTS (see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). | R2, R3, R4 |
 | §20 table, row "Security" | Keycloak, Spring Security, OPA or equivalent, cloud secret manager and workload identity. | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. | R2 |
-| §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | R1, R2 |
+| §20 table, row "Data and workflow" | PostgreSQL, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | MySQL 8.4 LTS, RabbitMQ, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. | R1, R2, R5 |
 
 - **Java version:** Java 21 LTS (R4). Java 25 was conditional in R2, but is not listed on BC-FIPS certificate #4743 (DEV-01; G18 closed).
 - **Superseded text:** the DEV entries in `docs/specs/DEVIATIONS.md` override any spec text they conflict with.
-- **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C7, C11, G18).
+- **Tracking:** consequences are tracked in `docs/analysis/spec-gap-analysis.md` (C1, C7, C10, C11, G18, O5).
 - **Quarkus:** removed from §20 by R3 (DEV-09). Keycloak, a vendor component built on Quarkus, is not affected.
+- **Message broker:** RabbitMQ replaces Kafka in §02, §17 and §20 (R5; DEV-13). §17 keeps its wording on
+  partitions and ordering: ADR-0005 meets "partition ordering by aggregate" with an ordered relay and
+  single-active-consumer queues, and "controlled replay" with retained streams.
 
 ### Table of contents
 
@@ -98,7 +103,7 @@ Use a global control plane and regional execution cells, with warehouse-local ed
 1. **Enterprise systems**: ERP | OMS | TMS | suppliers | carriers
 2. **Experience and access**: Angular portal | Android RF | control tower | API gateway | IAM
 3. **Regional WMS services**: Inbound | inventory | waves | allocation | tasks | outbound
-4. **Data and integration**: MySQL 8.4 LTS | Kafka | Redis | workflow orchestration
+4. **Data and integration**: MySQL 8.4 LTS | RabbitMQ | Redis | workflow orchestration
 5. **Warehouse edge**: Local queues | WES | WCS | device gateway
 6. **Physical execution**: PLC | conveyors | robots | scanners | printers
 
@@ -107,7 +112,7 @@ flowchart TD
     A["Enterprise systems<br/>ERP | OMS | TMS | suppliers | carriers"]
     B["Experience and access<br/>Angular portal | Android RF | control tower | API gateway | IAM"]
     C["Regional WMS services<br/>Inbound | inventory | waves | allocation | tasks | outbound"]
-    D["Data and integration<br/>MySQL 8.4 LTS | Kafka | Redis | workflow orchestration"]
+    D["Data and integration<br/>MySQL 8.4 LTS | RabbitMQ | Redis | workflow orchestration"]
     E["Warehouse edge<br/>Local queues | WES | WCS | device gateway"]
     F["Physical execution<br/>PLC | conveyors | robots | scanners | printers"]
     A --> B --> C --> D --> E --> F
@@ -117,7 +122,7 @@ flowchart TD
 |---|---|
 | Control plane | Tenant registry, subscriptions, identity configuration, feature flags, provisioning and region routing. |
 | Execution plane | Facility configuration, orders, inventory, wave orchestration, task execution and integrations. |
-| Data plane | Transactional MySQL 8.4 LTS, Kafka events, Redis cache, object storage and analytical projections. |
+| Data plane | Transactional MySQL 8.4 LTS, RabbitMQ events, Redis cache, object storage and analytical projections. |
 | Edge plane | Durable local task cache, device adapters, equipment integration and bounded offline execution. |
 
 ## 03 Business domain decomposition
@@ -377,7 +382,7 @@ The following matrix is illustrative; every grant remains subject to tenant, fac
 ## 17 Event-driven integration and consistency
 <!-- p.19 · 17 / ARCHITECTURE & DESIGN -->
 
-Use Kafka for business events and durable workflow orchestration for multi-domain operations. Delivery is at least once; consumers must be idempotent.
+Use RabbitMQ for business events and durable workflow orchestration for multi-domain operations. Delivery is at least once; consumers must be idempotent.
 
 | Capability | Design specification |
 |---|---|
@@ -433,7 +438,7 @@ The reference stack favors Java-based enterprise services and Kubernetes, with G
 | Experience | Angular/TypeScript; native Android/Kotlin; RF scanner SDKs. |
 | Services | Java 21 LTS (see DEV-01), Spring Boot 4.1.x (Spring Framework 7), Spring Cloud Gateway; all adapters as Spring Boot services (no Quarkus, see DEV-09). |
 | Security | Keycloak 26.x, Spring Security 7, OPA or equivalent, cloud secret manager and workload identity. |
-| Data and workflow | MySQL 8.4 LTS, Kafka, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
+| Data and workflow | MySQL 8.4 LTS, RabbitMQ, schema registry, Redis, Temporal; OR-Tools or Timefold for optimization. |
 | Cloud | GKE, regional managed database, object storage, load balancers, private networking and BigQuery analytics. |
 | Edge | Linux containers or K3s, durable local storage, MQTT and vendor WCS adapters. |
 | Delivery | Terraform, Argo CD, CI/CD, signed images, dependency scanning and staged rollout. |

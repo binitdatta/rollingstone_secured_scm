@@ -11,7 +11,7 @@
   - The Android RF app starts with execution (Phase 7).
 - **Order.** Phases follow MAP §4 (WMS §24 rows, alongside FEDRAMP §22 Q1–Q2).
 - **Local POC first** (decided 2026-12-10). The goal is a complete local POC: every in-spec service, the portal and
-  the FedRAMP controls, running on the developer's own MySQL, Keycloak, Kafka and Temporal.
+  the FedRAMP controls, running on the developer's own MySQL, Keycloak, RabbitMQ (DEV-13) and Temporal.
   - GitHub Actions, branch rules and cloud deployment (GCP, which needs an ADR first) come afterwards.
   - Phase 2 AC12, a green pipeline, is deferred, not dropped.
 - **Gates for every phase:**
@@ -32,8 +32,8 @@
 
 | Phase | Capability (WMS §24 row) | Services (MAP row) | UI | Local infrastructure added |
 |---|---|---|---|---|
-| **2 ✓** | Foundation and the inventory reservation slice | starters, CI, inventory (8) | none (API only) | MySQL, Keycloak |
-| **3a** | SaaS foundation; facility and inventory model (01–02) | tenant (1), access (2), facility (3), master data (4); platform realm; messaging starter; G8 policy enforcement | **Portal shell:** sign-in, role- and scope-aware navigation, facilities and locations, items and partners, inventory availability, user scopes | Kafka, Node/Angular |
+| **2 ✓** | Foundation and the inventory reservation slice | starters, CI, inventory (8) | none (API only) | MySQL, Keycloak, RabbitMQ |
+| **3a** | SaaS foundation; facility and inventory model (01–02) | tenant (1), access (2), facility (3), master data (4); platform realm; messaging starter; G8 policy enforcement | **Portal shell:** sign-in, role- and scope-aware navigation, facilities and locations, items and partners, inventory availability, user scopes | RabbitMQ (already running), Node/Angular |
 | **3b** | Security operations foundation (FEDRAMP §22 Q1–Q2) | audit (24), compliance (25), API gateway (22); decide C10; Keycloak admin-event drift detection (DEV-12) | Audit search for auditors; portal through the gateway | — |
 | **4** | Inbound execution (03) | inbound (6), device (5), yard (7; spec first, G19) | Receiving, putaway, dock appointments | — |
 | **5** | Inventory control and replenishment (04) | inventory control (10), replenishment (9) | Counts, adjustments with independent approval, holds, replenishment | — |
@@ -50,3 +50,4 @@
 | Date | Change |
 |---|---|
 | 2026-12-10 | Created. Proposed for approval. |
+| 2026-12-10 | DEV-13: RabbitMQ replaces Kafka; a Kafka use case may be added after the POC is complete. |

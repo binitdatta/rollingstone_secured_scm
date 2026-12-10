@@ -92,7 +92,7 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   pipeline, the chatbots and the AI employees.
 - **Federal environment:**
   - US authorized regions only, with failover inside the same authorization.
-  - Dedicated accounts, clusters, Keycloak, MySQL, Kafka, Redis, Temporal, keys, logs, backups, CI/CD and registries.
+  - Dedicated accounts, clusters, Keycloak, MySQL, RabbitMQ, Redis, Temporal, keys, logs, backups, CI/CD and registries.
 - **Commercial deployment:**
   - US, Europe and Asia, from the same codebase but deployed through its own pipeline.
   - It shares **nothing** with the federal environment: no infrastructure, identity, data stores, keys, logs or backups.
@@ -125,6 +125,7 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
     No other Boot line is allowed.
   - **MySQL 8.4 LTS**.
   - **Keycloak 26.x** on the latest patch.
+  - **RabbitMQ 4.x** on the latest patch of the latest minor (DEV-13).
   - Spring Security runs as the resource server. **No Quarkus** (DEV-09). Every adapter,
     edge service and connector is Spring Boot with the shared starters. Any other framework needs an ADR and a DEV amendment.
 - **Keycloak topology (DEV-03)**:
@@ -162,8 +163,10 @@ centred on warehouse management for multi-warehouse, omnichannel fulfillment wit
   - Resource-level tenant checks run before an entity is returned or changed.
   - Native SQL, JDBC and bulk paths carry an explicit tenant predicate.
   - Every repository and every endpoint has **cross-tenant negative tests**. CI fails without them.
-- Kafka (transactional outbox, idempotent consumers, WMS §17), Redis (never the correctness mechanism,
-  WMS §06), Temporal (WMS §20).
+- **RabbitMQ 4.x (DEV-13, ADR-0005)** for events (transactional outbox, publisher confirms, idempotent consumers,
+  WMS §17). Services never declare topology: it lives in `infra/rabbitmq/definitions.json.tmpl`, with one broker user
+  per service that may write only to its own exchanges. Audit events use the separate `rollingstone-audit` vhost.
+  Redis (never the correctness mechanism, WMS §06), Temporal (WMS §20).
 - Python Flask behind Gunicorn, never in debug mode (FEDRAMP §6).
 - **CI (ADR-0001)**: GitHub Actions on `github.com/binitdatta/rollingstone_secured_scm`.
   - Least-privilege `permissions` on every workflow and job.

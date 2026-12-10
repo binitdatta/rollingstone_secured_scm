@@ -141,7 +141,7 @@ None of these are installed automatically; you install them.
 **Accepted 2026-12-09 as DEV-12.** G15 is closed. An added constraint makes per-tenant workload clients **generated only by automation from the realm template**, with a prevent/detect/respond drift control (see DEV-12).
 
 ### 0.5 Items unchanged from the original Section 0
-- **C10, topic granularity:** still open. Phase 2 publishes to one shared per-environment topic, `rollingstone.inventory.events.v1`, with the tenant in the event envelope (WMS §17). This is provisional and recorded in an ADR.
+- **C10, topic granularity:** still open. Phase 2 publishes to one shared per-environment topic, `rollingstone.inventory.events.v1`, with the tenant in the event envelope (WMS §17). This is provisional and recorded in an ADR. *(2026-12-10, DEV-13: now the RabbitMQ exchange `rollingstone.inventory.events`, routing key `<tenant>.<EventType>`; ADR-0005.)*
 
 ### 0.6 Decisions (made 2026-12-09, recorded)
 1. **BC-FIPS module: option (a).**
@@ -321,7 +321,7 @@ None of these are installed automatically; you install them.
   - domain actions marked `@Audited(action, resource)`
 - **Transport.**
   - Events are written to an `audit_outbox` table in the service schema, **in the same transaction** as the business change. If the audit write fails, the transaction fails.
-  - A relay publishes them to the audit topic (`rollingstone.audit.v1`), from which `rollingstone-audit-service` (MAP row 24, Phase 3) builds the protected archive.
+  - A relay publishes them to the audit topic (`rollingstone.audit.v1`; since DEV-13 the `rollingstone.audit` exchange in the audit-only `rollingstone-audit` vhost, ADR-0005), from which `rollingstone-audit-service` (MAP row 24, Phase 3) builds the protected archive.
   - Audit events never travel through the operational log pipeline.
 - **Never silently dropped.**
   - When the relay fails, or the outbox backlog grows older than a threshold, health reports DOWN and the metric `rollingstone_audit_relay_failures_total` increases.
@@ -412,8 +412,8 @@ The goal is that anyone can clone the repository and run it. The prerequisites a
 | MySQL 8.4 | Image pinned by digest. Init SQL creates schema `rollingstone_inventory` with a **runtime user** (DML only on that schema) and a **migration user** (Flyway DDL). It also creates a separate `keycloak` schema and user (DEV-02 control 4; CLAUDE.md least privilege). Server settings that Keycloak requires: `sql_generate_invisible_primary_key=OFF`, `binlog_format=ROW`, `utf8mb4` (§0.2). |
 | Keycloak 26.8.2 | Image pinned by digest, backed by MySQL. At startup it imports (`--import-realm`) the `rollingstone-tenant-a` and `rollingstone-tenant-b` realms, which `bootstrap.sh` renders from the template into git-ignored `infra/keycloak/.generated/`, because they carry generated test-user credentials. **Non-FIPS mode locally and in CI** (ADR-0001; G21). *Production:* FIPS strict mode. |
 | Credentials | A bootstrap script generates local database passwords and the `private_key_jwt` test key pairs into a git-ignored `.env.local`. Nothing secret is committed, and gitleaks runs on every change (FEDRAMP §9, §13). |
-| Kafka | Not in the local stack. Integration tests start it with Testcontainers. |
-| Tests | Testcontainers starts MySQL 8.4, Keycloak and Kafka from the **same digest-pinned images**, so `./mvnw verify` does not need the Compose stack. |
+| RabbitMQ 4.4 (DEV-13; was Kafka) | Image pinned by digest. Loads `infra/rabbitmq/definitions.json.tmpl`, rendered by `bootstrap.sh`, at boot: vhosts, exchanges, the inventory event stream, the audit archive queue, and one least-privilege user per service (ADR-0005). |
+| Tests | Testcontainers starts MySQL 8.4, Keycloak and RabbitMQ from the **same digest-pinned images**, so `./mvnw verify` does not need the Compose stack. |
 
 The developer workflow is: `infra/local/bootstrap.sh` (once), `docker compose -f infra/local/compose.yaml up -d`, `./mvnw verify`, then run the service with the `local` profile.
 
@@ -432,7 +432,7 @@ The developer workflow is: `infra/local/bootstrap.sh` (once), `docker compose -f
 |---|---|---|---|
 | validate | `gitleaks` (whole history on pull requests); `spec-citation-check` (every commit message has an `Implements:` line); Maven Enforcer | Any finding fails | FEDRAMP §13; CLAUDE.md |
 | build | `./mvnw verify -DskipITs` (compile, unit tests, ArchUnit); `uv sync`, Ruff, Bandit and pytest for `agents/` | Any failure | FEDRAMP §5 "Enforcement", §6 |
-| integration | Failsafe with Testcontainers: MySQL 8.4, Keycloak 26.8.2 (**non-FIPS**, ADR-0001; G21), Kafka; cross-tenant suite and coverage gate; log-redaction scan. Services run BC-FIPS approved-only. | Missing cross-tenant coverage or any leak fails | DEV-01, DEV-02; FEDRAMP §8, §19 |
+| integration | Failsafe with Testcontainers: MySQL 8.4, Keycloak 26.8.2 (**non-FIPS**, ADR-0001; G21), RabbitMQ 4.4 (DEV-13); cross-tenant suite and coverage gate; log-redaction scan. Services run BC-FIPS approved-only. | Missing cross-tenant coverage or any leak fails | DEV-01, DEV-02; FEDRAMP §8, §19 |
 | sast | Semgrep; SpotBugs | High findings fail unless an approved exception exists | FEDRAMP §13 "Scanning" |
 | sca-sbom | CycloneDX SBOM for Maven, cyclonedx-py for Python; Grype on the SBOMs; OWASP Dependency-Check; pip-audit | Critical or high with an available fix fails, unless listed in `security/exceptions.yaml` with owner and expiry | FEDRAMP §13 "Artifacts", §14 "Remediation" |
 | package | Jib image on a pinned JRE 21 base image; Trivy image scan; push to GHCR; **Cosign keyless signature** (GitHub OIDC); SBOM and build-provenance attestations | Unsigned or failing images are never pushed | FEDRAMP §9, §13 |
@@ -487,7 +487,7 @@ Each criterion is an automated test in CI unless marked *(review)*.
 | AC5 | **Tenant isolation.** Every endpoint and repository passes `@CrossTenantTest` (404, no change), and the coverage gate passes. A conflicting `X-Tenant-ID` header has no effect. A token from an unknown issuer returns 401 **without any outbound HTTP call** (asserted with a mock server). A wrong-audience token returns 401. | DEV-02, DEV-03; FEDRAMP §8; WMS §22 "no cross-tenant access" |
 | AC6 | **Authorization.** Every handler has `@PreAuthorize` (ArchUnit). A missing scope returns 403. A human with only the `picker` role cannot receive or reserve. | FEDRAMP §5 "Authorization"; WMS §16 |
 | AC7 | **Audit.** Every state change and every 401/403 produces an `AuditEvent` with all required fields, in the same transaction. The log scan finds no tokens or secrets. Stopping the relay turns health DOWN and increments `rollingstone_audit_relay_failures_total`. | FEDRAMP §10; WMS §15 "Audit" |
-| AC8 | **Events.** `InventoryReceived` and `InventoryAllocated` carry the full WMS §17 envelope (event ID, type, schema version, tenant, facility, aggregate ID/version, timestamp, correlation and causation IDs) and reach Kafka at least once (Testcontainers). Duplicate delivery is harmless to an idempotent consumer stub. | WMS §17 "Event envelope", "Reliability" |
+| AC8 | **Events.** `InventoryReceived` and `InventoryAllocated` carry the full WMS §17 envelope (event ID, type, schema version, tenant, facility, aggregate ID/version, timestamp, correlation and causation IDs) and reach the broker at least once, confirmed by it (Testcontainers; RabbitMQ since DEV-13). Duplicate delivery is harmless to an idempotent consumer stub. | WMS §17 "Event envelope", "Reliability" |
 | AC9 | **FIPS.** The service starts only with BC-FIPS in approved-only mode, and a negative startup test proves it refuses otherwise. JDBC to MySQL uses TLS with approved cipher suites in CI. A cryptographic-inventory entry exists. | DEV-01; FEDRAMP §7 |
 | AC10 | **Least privilege.** The runtime MySQL user is denied DDL and any other schema (test). The service has its own Keycloak audience client (test). *Production:* its own k8s service account (no Kubernetes in Phase 2; ADR-0001). | DEV-02 control 4; CLAUDE.md least privilege |
 | AC11 | **Latency smoke test.** Reservation API p95 under 500 ms at the agreed CI load profile. Reported in Phase 2; becomes a gate in Phase 3. | WMS §22 "Latency" |
@@ -500,7 +500,7 @@ Each criterion is an automated test in CI unless marked *(review)*.
 
 **Out of scope for Phase 2:**
 - every service other than `rollingstone-inventory-service`
-- Kafka consumers
+- event consumers
 - service-to-service calls (DEV-12 applies once they start)
 - the RF client and badge + PIN authenticator (DEV-06, G17)
 - facility, zone and owner scope checks (G8; needs `rollingstone-access-service`)
@@ -523,3 +523,4 @@ Each criterion is an automated test in CI unless marked *(review)*.
 | 2026-12-09 | §0.6 decisions recorded: BC-FIPS 2.0.0 (#4743) with no interim certificates (DEV-01, G21); Java 21 LTS (G18 closed; WMS R4); DEV-12 workload realms with automation-only clients and drift control (G15 closed). FIPS-mode Keycloak in CI is blocked by G21. |
 | 2026-12-09 | ADR-0001 (POC scope) applied. GitLab CI is replaced by GitHub Actions (§4.2, hardening, GHCR, Cosign keyless). The Docker Compose local stack is made one-command, with realm import and Keycloak's MySQL settings. Keycloak is non-FIPS locally and in CI, and G21 no longer blocks Phase 2. "Production: …" deltas are added, along with the AI provider abstraction note. AC10 and AC12 are adjusted. |
 | 2026-12-09 | Required reviews decided: 0 approvals in the POC, all other branch rules kept; two-person review is a production requirement (ADR-0001). |
+| 2026-12-10 | **DEV-13:** RabbitMQ 4.4 replaces Kafka (§4.1, §4.2, AC8, §6). ADR-0005 supersedes ADR-0003. The inventory and audit relays publish with publisher confirms; `BrokerPermissionsIT` proves the inventory service's broker user is least-privilege. |

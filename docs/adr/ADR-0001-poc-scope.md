@@ -41,7 +41,7 @@ Each item below is documented where it applies as **"Production: …"**, stating
 
 | Item | POC does | Production: what would change |
 |---|---|---|
-| **AWS GovCloud (US)** | Runs on developer machines (Docker Compose) and GitHub-hosted CI runners. There is no cloud deployment in Phase 2. | Federal environment in US authorized regions with dedicated accounts, clusters, Keycloak, MySQL, Kafka, Redis, Temporal, keys, logs and backups (DEV-07). Bedrock in GovCloud for AI (DEV-11). |
+| **AWS GovCloud (US)** | Runs on developer machines (Docker Compose) and GitHub-hosted CI runners. There is no cloud deployment in Phase 2. | Federal environment in US authorized regions with dedicated accounts, clusters, Keycloak, MySQL, RabbitMQ (DEV-13), Redis, Temporal, keys, logs and backups (DEV-07). Bedrock in GovCloud for AI (DEV-11). |
 | **Self-managed GitLab** | **GitHub Actions** on `github.com/binitdatta/rollingstone_secured_scm` (§5) | Self-managed GitLab inside the boundary, with self-hosted FIPS-enabled runners, its own registry and KMS-held signing keys (DEV-07). The pipeline stages carry over one for one. |
 | **Two-person review** | The GitHub ruleset on `main` requires **0 approving reviews** while the repository has a single maintainer, because GitHub does not let an author approve their own pull request. Every other branch rule stays (§5). | Every change needs an approving review from a second person who is not the author, enforced by the federal GitLab's protected-branch rules, before merge (FEDRAMP §13 "Source and build"). |
 | **CA-3 interconnection agreements** | Partner, carrier and agency connections are **simulated** with test doubles. Each one gets a **draft** CA-3 record (parties, data, direction, protocol, authentication, owner) from a template. | Signed CA-3 agreements for every customer, agency, carrier, SFTP partner and agency IdP connection before it is enabled (DEV-07, DEV-10). |
@@ -116,3 +116,4 @@ Each item below is documented where it applies as **"Production: …"**, stating
 |---|---|
 | 2026-12-09 | Created and accepted. |
 | 2026-12-09 | Branch rules: 0 required approvals in the POC, all other rules kept; two-person review recorded as a production requirement (§3, §5). |
+| 2026-12-10 | GovCloud row: the federal resource list names RabbitMQ instead of Kafka (DEV-13). |

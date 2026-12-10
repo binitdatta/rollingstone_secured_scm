@@ -1,6 +1,10 @@
 # ADR-0003: Provisional shared topic for inventory events
 
-> **Status:** Accepted (provisional until C10 is decided) · **Date:** 2026-12-09 · **Product:** Rollingstone
+> **Superseded.** DEV-13 replaced Kafka with RabbitMQ. ADR-0005 now governs how inventory events are published:
+> exchange `rollingstone.inventory.events`, routing key `<tenant>.<EventType>`. Points 3 to 6 below carry over
+> unchanged in substance; points 1 and 2 (topic name, record key) no longer apply. Kept as a record of the decision.
+
+> **Status:** Superseded by ADR-0005 on 2026-12-10 (DEV-13: RabbitMQ replaces Kafka) · **Date:** 2026-12-09 · **Product:** Rollingstone
 > **Implements:** WMS §17 "Event envelope", "Reliability"; FEDRAMP §8 (tenant on every event), §12; docs/analysis/spec-gap-analysis.md C10; docs/plan/PHASE-2-FOUNDATION.md §0 (C10 note), §5.2 AC8, AC13
 > **Affects:** `rollingstone-inventory-service` (`InventoryOutboxRelay`), future consumers of inventory events
 

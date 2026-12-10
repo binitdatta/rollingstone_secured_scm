@@ -20,13 +20,13 @@ Phase 3a builds the SaaS foundation that every later business capability sits on
 ### POC scope: production deltas in this phase (ADR-0001)
 | Area | Phase 3a (POC) | Production: what would change |
 |---|---|---|
-| Hosting | Your Mac: native MySQL, Keycloak, Kafka; services run from IntelliJ or `java -jar`; portal on `ng serve` | Federal environment in an authorized US region; Kubernetes; managed stores (DEV-07; GCP needs an ADR first) |
+| Hosting | Your Mac: native MySQL, Keycloak, RabbitMQ; services run from IntelliJ or `java -jar`; portal on `ng serve` | Federal environment in an authorized US region; Kubernetes; managed stores (DEV-07; GCP needs an ADR first) |
 | Ingress | Angular dev-server proxy stands in for the gateway (`/api/<service>` → service port) | `rollingstone-api-gateway` (Phase 3b; DEV-10) |
 | Tenant tiers | **Standard** only (shared cell, logically isolated data) | Professional (dedicated DB), Enterprise (dedicated cell), Regulated (WMS §14) |
 | Provisioning identity | `rollingstone-tenant-provisioner` client in the `master` realm, `private_key_jwt`, key in a git-ignored file | Key in KMS; break-glass and JIT for humans (FEDRAMP §4 "Administration") |
 | Keycloak | Non-FIPS mode; realms keep strict-mode-compatible settings | FIPS strict mode once G21 is resolved |
 | First tenant administrator | Created by provisioning with a one-time temporary password shown once to the operator; password change and passkey registration forced at first sign-in | Federated agency IdP (PIV/CAC) where applicable; invitation through an authorized channel |
-| Kafka | Single-node KRaft broker, plaintext on localhost | TLS (FIPS provider), SASL per service, topic ACLs (FEDRAMP §8 "Messaging") |
+| RabbitMQ (DEV-13) | Single node, plaintext AMQP on localhost | TLS only with a FIPS provider, three-node quorum queues and streams, credentials from the secret manager (ADR-0005; FEDRAMP §8, §12) |
 | Portal hosting | `ng serve` with the security headers configured | Static bundle behind the gateway; same CSP |
 
 ---
@@ -37,8 +37,8 @@ The specs and DEV entries settle most of this phase. These do not, and each need
 
 | # | Decision | Why it is open | Recommendation |
 |---|---|---|---|
-| **D1** | **Events for facility, master data, tenant and access.** | WMS §17 lists no events for these contexts, and MAP rows 1–4 publish "—". But CLAUDE.md and WMS §03 require other services to read them through events and their own projections. Gap: no spec text. | Amend WMS §17 (with a revision note) and MAP rows 1–4: `TenantActivated`, `TenantSuspended`; `UserScopeChanged`, `UserDisabled`; `WarehouseChanged`, `LocationChanged`; `ItemChanged`, `PartnerChanged`. Each is a full-state "changed" event keyed by aggregate ID, so consumers can rebuild projections from a compacted topic. |
-| **D2** | **Policy engine for facility, zone and owner scopes (G8).** | WMS §20 says "OPA or equivalent"; G8 asks for an ADR. | **ADR-0005:** an in-process evaluator in a new `rollingstone-policy-starter`. Each service keeps its own projection of user scopes, fed by `UserScopeChanged` (CLAUDE.md: reads use projections). No scope means deny. The evaluator's version is written to the audit `policy version` field. OPA remains possible later behind the same interface. |
+| **D1** | **Events for facility, master data, tenant and access.** | WMS §17 lists no events for these contexts, and MAP rows 1–4 publish "—". But CLAUDE.md and WMS §03 require other services to read them through events and their own projections. Gap: no spec text. | Amend WMS §17 (with a revision note) and MAP rows 1–4: `TenantActivated`, `TenantSuspended`; `UserScopeChanged`, `UserDisabled`; `WarehouseChanged`, `LocationChanged`; `ItemChanged`, `PartnerChanged`. Each is a full-state "changed" event keyed by aggregate ID, so consumers can rebuild projections by replaying the context's stream (ADR-0005; RabbitMQ has no compaction, so these streams keep unlimited retention or the owner offers a snapshot API). |
+| **D2** | **Policy engine for facility, zone and owner scopes (G8).** | WMS §20 says "OPA or equivalent"; G8 asks for an ADR. | **ADR-0006:** an in-process evaluator in a new `rollingstone-policy-starter`. Each service keeps its own projection of user scopes, fed by `UserScopeChanged` (CLAUDE.md: reads use projections). No scope means deny. The evaluator's version is written to the audit `policy version` field. OPA remains possible later behind the same interface. |
 | **D3** | **What counts as "sensitive master data" for dual approval (FEDRAMP §11), and who approves (G9).** | Neither spec lists the fields, and WMS §16 has no master-data role. | Dual approval (maker ≠ checker) for: activating or deactivating a **supplier**, **carrier** or **inventory owner**; changing a partner's identifiers; changing an item's **lot or serial requirements** or **UOM conversions**. Two new roles: `master-data-maintainer` (proposes) and `master-data-approver` (approves; never their own change). Please correct this list from your floor experience. |
 | **D4** | **Tenant provisioning orchestration.** | WMS §17 calls for durable workflow orchestration of multi-domain operations; Temporal arrives in Phase 6. | A persisted, resumable step machine in `rollingstone-tenant-service`. Every step is idempotent. A failure before activation compensates by deleting the realm. Move it to Temporal in Phase 6. The alternative is installing Temporal now. |
 | **D5** | **How the portal knows which realm to sign in to.** | Realm-per-tenant (DEV-03) needs home-realm discovery; the specs don't say how. | A landing page asks for the organization key (e.g. `tenant-a`) and redirects to realm `rollingstone-tenant-a`. The browser remembers the key for convenience only; the tenant still comes from the validated issuer. Production: a per-tenant hostname. |
@@ -51,8 +51,8 @@ The specs and DEV entries settle most of this phase. These do not, and each need
 
 | Item | Now | Needed | Action (you run it) |
 |---|---|---|---|
-| Kafka | not installed | single-node KRaft on `localhost:9092` | `brew install kafka`; `setup.sh kafka` formats storage and creates the topics |
-| Node.js | 24.12.0 | Angular 22 requires **≥ 24.15** (or 22.22.3+) | `brew upgrade node` |
+| RabbitMQ | 4.0.6 (Homebrew), running | 4.x; 4.4.x recommended (tests pin 4.4.1) | nothing to install; `setup.sh rabbitmq` imports the topology. Upgrading needs the generic-UNIX tarball, since Homebrew has no Intel bottles |
+| Node.js | 24.12.0 (nodejs.org installer) | Angular 22 requires **≥ 24.15** (or 22.22.3+) | install `node-v24.24.0.pkg` from nodejs.org (Homebrew has no Intel bottles) |
 | Angular CLI | 19.2 global | none global: the project pins its own CLI | nothing; `npx ng` uses the project's version |
 | Keycloak | 26.2.5 | 26.x (26.8.x recommended, D6) | optional upgrade |
 | Passkey | — | privileged roles (tenant administrator) need WebAuthn | Touch ID or iCloud Keychain in Chrome or Safari; works on `localhost` |
@@ -66,7 +66,7 @@ The specs and DEV entries settle most of this phase. These do not, and each need
 | `rollingstone-access-service` | 8094 | 8095 |
 | `rollingstone-facility-service` | 8096 | 8097 |
 | `rollingstone-masterdata-service` | 8098 | 8099 |
-| Kafka | 9092 | — |
+| RabbitMQ (your own) | 5672 | 15672 (console) |
 | Portal (`ng serve`) | 4200 | — |
 
 All are free on your Mac today (checked 2026-12-10).
@@ -79,14 +79,14 @@ All are free on your Mac today (checked 2026-12-10).
 - Moves the transactional outbox, relay and event envelope out of the inventory service, unchanged in behavior. The inventory tests stay green.
 - **Adds the consumer side:**
   - an inbox table per consuming service (deduplicates by event ID; at-least-once delivery);
-  - tenant validation on consumption (FEDRAMP §8 "Messaging"): the envelope's tenant must be a registered, active tenant, otherwise the event goes to the dead-letter topic and an audit event is raised;
-  - retry with backoff, a dead-letter topic per consumer, and a replay command.
+  - tenant validation on consumption (FEDRAMP §8 "Messaging"): the envelope's tenant must be a registered, active tenant, otherwise the event goes to the consumer's dead-letter queue and an audit event is raised;
+  - one quorum queue per consumer with a single active consumer, a delivery limit and a dead-letter queue (ADR-0005), plus a replay command that re-reads the context's stream.
 - **Projections:** a small base for "full-state changed" events, keyed by tenant and aggregate ID, ignoring older aggregate versions.
-- Topics follow ADR-0003 (shared, provisional until C10 is decided in 3b): `rollingstone.<context>.events.v1`. Reference data topics are compacted.
+- Exchanges, streams and queues follow ADR-0005: `rollingstone.<context>.events`, routing key `<tenant>.<EventType>`. RabbitMQ has no log compaction, so reference-data streams (tenant, access, facility, master data) keep unlimited retention, or the owner offers a snapshot API (decided with D1). Every new user, queue and permission goes into `infra/rabbitmq/definitions.json.tmpl` with a permissions test.
 
 ### 2.2 Issuer allowlist from the tenant registry (DEV-03)
 - Today each service reads `rollingstone.security.trusted-issuers` from configuration.
-- In 3a the security starter's allowlist is fed by the tenant registry: a projection of `TenantActivated` / `TenantSuspended` from the compacted `rollingstone.tenant.registry.v1` topic, read from the beginning at startup.
+- In 3a the security starter's allowlist is fed by the tenant registry: a projection of `TenantActivated` / `TenantSuspended` from the `rollingstone.tenant.events.stream` stream (unlimited retention), read from its first offset at startup.
 - **Unchanged guarantees:** unknown issuers are rejected before any discovery or JWKS fetch. An empty registry trusts nothing (fail closed).
 - A suspended tenant's issuer is removed, so its tokens are refused within the event lag. A test measures the lag.
 - The platform issuer stays in static configuration and is trusted only by platform endpoints (DEV-12 point 2).
@@ -204,7 +204,7 @@ Every service gets:
 
 ## 5. Local runbook additions
 - `infra/local/native/setup.sh` gains steps:
-  - `kafka`: format KRaft storage, create topics;
+  - `rabbitmq`: the new exchanges, streams, consumer queues and per-service users (the step already exists since DEV-13);
   - `platform`: platform realm and the master-realm provisioner client;
   - schemas and users for the four new services;
   - keys for every service (D7).
@@ -228,7 +228,7 @@ Every service gets:
 | AC8 | Sensitive master-data changes take effect only after approval by a different person with the approver role | masterdata ITs |
 | AC9 | Bulk generation of 10,000 locations completes atomically; codes are unique per warehouse | facility ITs |
 | AC10 | Inventory refuses receipts for unknown, blocked or inactive locations and items | inventory ITs |
-| AC11 | Consumers are idempotent (duplicate events ignored); an event with an unknown tenant goes to the dead-letter topic and is audited | messaging starter ITs |
+| AC11 | Consumers are idempotent (duplicate events ignored); an event with an unknown tenant goes to the dead-letter queue and is audited; each service's broker user can do only what the topology grants (permissions tests) | messaging starter ITs |
 | AC12 | Every write is audited with subject, tenant, action, resource, decision, policy version and outcome; no tokens or passwords in logs | audit assertions; log scan |
 | AC13 | The portal signs in with PKCE S256, holds tokens only in memory, signs out after 15 idle minutes, and sends the CSP headers | Playwright |
 | AC14 | The checkpoint walkthrough (top of this plan) works end to end | Playwright, then your checkpoint |
@@ -237,7 +237,7 @@ Every service gets:
 ---
 
 ## 7. Build order (one commit per section, each citing its sections)
-1. Messaging starter; inventory moved onto it; Kafka step in `setup.sh`.
+1. Messaging starter; inventory moved onto it; broker topology for the new contexts.
 2. Keycloak: template additions, platform realm, provisioner, JWKS URL keys (D7).
 3. Tenant service with provisioning; issuer allowlist from the registry.
 4. Policy starter and access service.
@@ -248,7 +248,7 @@ Every service gets:
 9. Playwright end-to-end tests, runbook and README; then your checkpoint.
 
 ## 8. Out of scope (later phases)
-- **Phase 3b:** audit service, compliance service, API gateway, C10 (topic layout), entitlement reviews, JIT elevation, Keycloak admin-event drift detection and reconciliation (DEV-12).
+- **Phase 3b:** audit service, compliance service, API gateway, C10 (exchange and vhost layout), entitlement reviews, JIT elevation, Keycloak admin-event drift detection and reconciliation (DEV-12).
 - **Later:** facility rules versioning (Phase 4), tiers other than Standard, tenant deprovisioning and data deletion, the RF app (Phase 7), green CI and branch rules, cloud deployment.
 
 ## Revision log
@@ -256,3 +256,4 @@ Every service gets:
 | Date | Change |
 |---|---|
 | 2026-12-10 | Created. Proposed for approval with decisions D1–D7. |
+| 2026-12-10 | DEV-13: RabbitMQ replaces Kafka (deltas, entry conditions, ports, §2.1, §2.2, §5, AC11, build order). The policy-engine ADR in D2 is renumbered ADR-0006, since ADR-0005 now records the broker design. Node and RabbitMQ installs avoid Homebrew (Intel Mac). |
