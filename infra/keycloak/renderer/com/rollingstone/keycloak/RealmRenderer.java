@@ -17,25 +17,36 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Renders {@code infra/keycloak/realm-template.json} into a concrete {@code rollingstone-<tenant-key>} realm for the
- * local stack and tests. JDK only, so it runs as {@code java RealmRenderer.java ...} before anything is built.
+ * Renders {@code infra/keycloak/realm-template.json} into a concrete {@code rollingstone-<tenant-key>} realm, and
+ * {@code infra/keycloak/platform-realm-template.json} into the tenant-less {@code rollingstone-platform} realm (DEV-12
+ * point 2), for the local stack, tests and {@code rollingstone-tenant-service} provisioning. JDK only, so it also runs as
+ * {@code java RealmRenderer.java ...} before anything is built.
  *
- * <p>Workload clients (DEV-12) are generated here from public keys only; private keys never enter the realm. Test
- * users get random passwords, written to a git-ignored credentials file. Production: rollingstone-tenant-service
- * provisions realms through the Admin API from the same template (Phase 3+; WMS §14 "Provisioning").
+ * <p>Workload clients of real services are defined in the template and reference their service's JWKS URL
+ * ({@code ${JWKS_URL_<CONTEXT>}}; D7), so a realm holds no key material at all. Stand-in clients for services that do
+ * not exist yet are added here from public keys only. Private keys never enter a realm. Test users get random passwords,
+ * written to a git-ignored credentials file.
  *
  * <p>Implements: DEV-03, DEV-04, DEV-12; FEDRAMP §4, §9; WMS §14 "Provisioning"; docs/plan/PHASE-2-FOUNDATION.md §3.2,
- * §4.1 "Credentials".
+ * §4.1 "Credentials"; docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.4.
  */
 public final class RealmRenderer {
 
     static final Pattern TENANT_KEY = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
     static final Pattern CLIENT_ID = Pattern.compile("rollingstone-[a-z0-9-]+-client");
     static final Pattern SCOPE = Pattern.compile("[a-z]+\\.[a-z]+");
+    static final Pattern JWKS_URL_PLACEHOLDER = Pattern.compile("\\$\\{JWKS_URL_([A-Z]+)}");
+    static final Pattern JWKS_URL = Pattern.compile("https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9/._-]*");
+    /** Tenant keys that would collide with a platform realm name (DEV-12 point 2). */
+    public static final Set<String> RESERVED_TENANT_KEYS = Set.of("platform");
+    public static final String PLATFORM_REALM = "rollingstone-platform";
     private static final String GENERATED_CHARACTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
     /** A {@code rollingstone-<service>-client} workload client in a tenant realm (DEV-12). */
@@ -65,6 +76,9 @@ public final class RealmRenderer {
     public record TestUser(String persona, List<String> roles) {
     }
 
+    /** The personas created in the local and test platform realm. */
+    public static final List<TestUser> PLATFORM_TEST_USERS = List.of(new TestUser("operator", List.of("platform-operator")));
+
     /** The personas created in local and test realms. */
     public static final List<TestUser> TEST_USERS = List.of(
             new TestUser("controller", List.of("inventory-controller")),
@@ -80,34 +94,83 @@ public final class RealmRenderer {
     private RealmRenderer() {
     }
 
+    /**
+     * Renders a tenant realm.
+     *
+     * @param serviceJwksUrls context (e.g. {@code tenant}) to the JWKS URL of that service's workload key, for every
+     *        {@code ${JWKS_URL_<CONTEXT>}} in the template
+     * @param clients stand-in workload clients with inline public keys, for services that do not exist yet
+     */
     public static Rendered render(String template, String tenantKey, List<String> webRedirectUris, List<String> webOrigins,
-            List<String> rfRedirectUris, List<WorkloadClient> clients, List<TestUser> users) {
-        if (!TENANT_KEY.matcher(tenantKey).matches()) {
-            throw new IllegalArgumentException("Invalid tenant key " + tenantKey);
-        }
+            List<String> rfRedirectUris, Map<String, String> serviceJwksUrls, List<WorkloadClient> clients,
+            List<TestUser> users) {
+        requireTenantKey(tenantKey);
         Map<String, String> passwords = new LinkedHashMap<>();
-        List<String> userJson = new ArrayList<>();
-        for (TestUser user : users) {
-            String username = user.persona() + "." + tenantKey;
-            String password = password();
-            passwords.put(username, password);
-            userJson.add(userJson(username, user, tenantKey, password));
-        }
+        List<String> userJson = users(users, tenantKey, passwords);
         StringBuilder workloads = new StringBuilder();
         for (WorkloadClient client : clients) {
             workloads.append(",\n    ").append(clientJson(client));
         }
-        String realm = template
+        StringBuilder testUsers = new StringBuilder();
+        userJson.forEach(user -> testUsers.append(",\n    ").append(user));
+        String realm = jwksUrls(template, serviceJwksUrls)
                 .replace("${WEB_REDIRECT_URIS}", array(webRedirectUris))
                 .replace("${WEB_ORIGINS}", array(webOrigins))
                 .replace("${RF_REDIRECT_URIS}", array(rfRedirectUris))
                 .replace("${WORKLOAD_CLIENTS}", workloads.toString())
-                .replace("${USERS}", "[\n    " + String.join(",\n    ", userJson) + "\n  ]")
+                .replace("${USERS}", testUsers.toString())
                 .replace("${TENANT_KEY}", tenantKey);
+        return new Rendered("rollingstone-" + tenantKey, checked(realm), passwords);
+    }
+
+    /** Renders the tenant-less {@code rollingstone-platform} realm (DEV-12 point 2). */
+    public static Rendered renderPlatform(String template, List<String> cliRedirectUris, List<TestUser> users) {
+        Map<String, String> passwords = new LinkedHashMap<>();
+        List<String> userJson = users(users, "platform", passwords);
+        String realm = template
+                .replace("${CLI_REDIRECT_URIS}", array(cliRedirectUris))
+                .replace("${USERS_ARRAY}", "[\n    " + String.join(",\n    ", userJson) + "\n  ]");
+        return new Rendered(PLATFORM_REALM, checked(realm), passwords);
+    }
+
+    /** A valid, unreserved tenant key; the tenant service applies the same rule (WMS §14 "Provisioning"). */
+    public static void requireTenantKey(String tenantKey) {
+        if (tenantKey == null || !TENANT_KEY.matcher(tenantKey).matches() || RESERVED_TENANT_KEYS.contains(tenantKey)) {
+            throw new IllegalArgumentException("Invalid or reserved tenant key " + tenantKey);
+        }
+    }
+
+    static String jwksUrls(String template, Map<String, String> serviceJwksUrls) {
+        Matcher matcher = JWKS_URL_PLACEHOLDER.matcher(template);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            String context = matcher.group(1).toLowerCase(Locale.ROOT);
+            String url = serviceJwksUrls.get(context);
+            if (url == null || !JWKS_URL.matcher(url).matches()) {
+                throw new IllegalArgumentException("A JWKS URL for the " + context + " service is required (D7), got " + url);
+            }
+            matcher.appendReplacement(out, Matcher.quoteReplacement(url));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    private static List<String> users(List<TestUser> users, String realmKey, Map<String, String> passwords) {
+        List<String> userJson = new ArrayList<>();
+        for (TestUser user : users) {
+            String username = user.persona() + "." + realmKey;
+            String password = password();
+            passwords.put(username, password);
+            userJson.add(userJson(username, user, realmKey, password));
+        }
+        return userJson;
+    }
+
+    private static String checked(String realm) {
         if (realm.contains("${")) {
             throw new IllegalStateException("Unrendered placeholder in realm template");
         }
-        return new Rendered("rollingstone-" + tenantKey, realm, passwords);
+        return realm;
     }
 
     static String clientJson(WorkloadClient client) {
@@ -151,14 +214,14 @@ public final class RealmRenderer {
                 string(client.actorType()), array(scopes));
     }
 
-    static String userJson(String username, TestUser user, String tenantKey, String password) {
+    static String userJson(String username, TestUser user, String realmKey, String password) {
         String persona = user.persona();
         return """
                 { "username": %s, "enabled": true, "email": %s, "emailVerified": true,
                       "firstName": "Test", "lastName": %s,
                       "credentials": [ { "type": "password", "value": %s, "temporary": false } ],
                       "realmRoles": %s, "requiredActions": [] }""".formatted(string(username),
-                string(persona + "@" + tenantKey + ".rollingstone.test"),
+                string(persona + "@" + realmKey + ".rollingstone.test"),
                 string(Character.toUpperCase(persona.charAt(0)) + persona.substring(1)), string(password),
                 array(user.roles()));
     }
@@ -220,9 +283,12 @@ public final class RealmRenderer {
     }
 
     /**
-     * Usage: {@code java RealmRenderer.java --template T --tenant K --out FILE --credentials-out FILE
-     * [--web-redirect URI]... [--web-origin ORIGIN]... [--rf-redirect URI]...
+     * Tenant realm: {@code java RealmRenderer.java --template T --tenant K --out FILE --credentials-out FILE
+     * [--web-redirect URI]... [--web-origin ORIGIN]... [--rf-redirect URI]... [--service-jwks-url CONTEXT=URL]...
      * [--workload-client CLIENT_ID=PRIVATE_KEY_PEM=KEY_ID=scope1,scope2[=ai]]...}
+     *
+     * <p>Platform realm: {@code java RealmRenderer.java --platform-template T --out FILE --credentials-out FILE
+     * [--cli-redirect URI]...}
      */
     public static void main(String[] args) throws Exception {
         Map<String, List<String>> options = new LinkedHashMap<>();
@@ -238,9 +304,17 @@ public final class RealmRenderer {
             clients.add(new WorkloadClient(parts[0], publicKeyOf(Path.of(parts[1])), parts[2], List.of(parts[3].split(",")),
                     parts.length > 4 ? parts[4] : "service"));
         }
-        Rendered rendered = render(Files.readString(Path.of(single(options, "template"))), single(options, "tenant"),
-                options.getOrDefault("web-redirect", List.of()), options.getOrDefault("web-origin", List.of()),
-                options.getOrDefault("rf-redirect", List.of()), clients, TEST_USERS);
+        Map<String, String> jwksUrls = new LinkedHashMap<>();
+        for (String spec : options.getOrDefault("service-jwks-url", List.of())) {
+            int separator = spec.indexOf('=');
+            jwksUrls.put(spec.substring(0, separator), spec.substring(separator + 1));
+        }
+        Rendered rendered = options.containsKey("platform-template")
+                ? renderPlatform(Files.readString(Path.of(single(options, "platform-template"))),
+                        options.getOrDefault("cli-redirect", List.of()), PLATFORM_TEST_USERS)
+                : render(Files.readString(Path.of(single(options, "template"))), single(options, "tenant"),
+                        options.getOrDefault("web-redirect", List.of()), options.getOrDefault("web-origin", List.of()),
+                        options.getOrDefault("rf-redirect", List.of()), jwksUrls, clients, TEST_USERS);
         Path out = Path.of(single(options, "out"));
         Files.createDirectories(out.toAbsolutePath().getParent());
         writePrivate(out, rendered.realmJson());

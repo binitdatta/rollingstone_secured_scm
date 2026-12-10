@@ -3,8 +3,8 @@
   "displayName": "Rollingstone ${TENANT_KEY}",
   "enabled": true,
   "attributes": {
-    "rollingstone.template": "Implements: DEV-03, DEV-04, DEV-05, DEV-06, DEV-12; FEDRAMP §4, §7; WMS §15, §16; docs/plan/PHASE-2-FOUNDATION.md §3",
-    "rollingstone.template.version": "1",
+    "rollingstone.template": "Implements: DEV-03, DEV-04, DEV-05, DEV-06, DEV-12; FEDRAMP §4, §7; WMS §15, §16; ADR-0006; docs/plan/PHASE-2-FOUNDATION.md §3; docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.4",
+    "rollingstone.template.version": "2",
     "rollingstone.tenant": "${TENANT_KEY}"
   },
   "sslRequired": "external",
@@ -115,6 +115,8 @@
       { "name": "quality-inspector" },
       { "name": "equipment-engineer" },
       { "name": "auditor" },
+      { "name": "master-data-maintainer", "description": "Proposes master-data changes; sensitive ones wait for approval (ADR-0006 §5)" },
+      { "name": "master-data-approver", "description": "Approves or rejects sensitive master-data changes, never their own (ADR-0006 §5; FEDRAMP §11)" },
       { "name": "default-roles-rollingstone-${TENANT_KEY}", "description": "Default roles: intentionally empty (no offline_access, DEV-05)", "composite": false }
     ]
   },
@@ -198,6 +200,66 @@
       ]
     },
     {
+      "name": "rollingstone-tenant-audience",
+      "description": "Audience rollingstone-tenant-service, no scope: human callers are authorized by role and policy (ADR-0006)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "tenant audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-tenant-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "rollingstone-access-audience",
+      "description": "Audience rollingstone-access-service, no scope: human callers are authorized by role and policy (ADR-0006)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "access audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-access-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "rollingstone-facility-audience",
+      "description": "Audience rollingstone-facility-service, no scope: human callers are authorized by role and policy (ADR-0006)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "facility audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-facility-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "rollingstone-masterdata-audience",
+      "description": "Audience rollingstone-masterdata-service, no scope: human callers are authorized by role and policy (ADR-0006)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "masterdata audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-masterdata-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "kc-admin-api",
+      "description": "Keycloak Admin REST API audience and scope (required since Keycloak 26.8); only the access service's workload client has it",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "admin-api-audience", "protocol": "openid-connect", "protocolMapper": "oidc-admin-api-audience-mapper", "consentRequired": false,
+          "config": { "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
+      "name": "facility.configure",
+      "description": "Apply baseline facility configuration during provisioning (rollingstone-tenant-service)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" },
+      "protocolMappers": [
+        { "name": "facility audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-facility-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+      ]
+    },
+    {
       "name": "inventory.read",
       "description": "Read inventory availability and reservations",
       "protocol": "openid-connect",
@@ -230,6 +292,11 @@
   ],
   "defaultDefaultClientScopes": ["basic", "acr", "roles", "rollingstone-tenant"],
   "defaultOptionalClientScopes": [],
+  "clientScopeMappings": {
+    "realm-management": [
+      { "client": "rollingstone-access-service-client", "roles": ["view-users", "manage-users"] }
+    ]
+  },
 
   "clients": [
     {
@@ -259,7 +326,9 @@
           "config": { "claim.name": "actor_type", "claim.value": "human", "jsonType.label": "String",
                       "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true", "userinfo.token.claim": "false" } }
       ],
-      "defaultClientScopes": ["basic", "acr", "roles", "profile", "web-origins", "rollingstone-tenant", "rollingstone-inventory-audience"],
+      "defaultClientScopes": ["basic", "acr", "roles", "profile", "web-origins", "rollingstone-tenant", "rollingstone-inventory-audience",
+                              "rollingstone-tenant-audience", "rollingstone-access-audience", "rollingstone-facility-audience",
+                              "rollingstone-masterdata-audience"],
       "optionalClientScopes": []
     },
     {
@@ -322,6 +391,134 @@
       "redirectUris": [],
       "webOrigins": [],
       "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-tenant-service",
+      "name": "Rollingstone tenant service (token audience only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-access-service",
+      "name": "Rollingstone access service (token audience only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-facility-service",
+      "name": "Rollingstone facility service (token audience only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-masterdata-service",
+      "name": "Rollingstone masterdata service (token audience only)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "bearerOnly": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-tenant-service-client",
+      "name": "Workload client of rollingstone-tenant-service (DEV-12): baseline configuration during provisioning",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "${JWKS_URL_TENANT}",
+        "token.endpoint.auth.signing.alg": "RS256",
+        "client_credentials.use_refresh_token": "false",
+        "rollingstone.actor-type": "service"
+      },
+      "protocolMappers": [
+        { "name": "actor_type", "protocol": "openid-connect", "protocolMapper": "oidc-hardcoded-claim-mapper", "consentRequired": false,
+          "config": { "claim.name": "actor_type", "claim.value": "service", "jsonType.label": "String",
+                      "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true", "userinfo.token.claim": "false" } }
+      ],
+      "defaultClientScopes": ["basic", "acr", "roles", "rollingstone-tenant", "facility.configure"],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rollingstone-access-service-client",
+      "name": "Workload client of rollingstone-access-service (DEV-12): user and role administration in this realm: realm-management view-users and manage-users only (DEV-12 Prevent)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-jwt",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "use.jwks.url": "true",
+        "jwks.url": "${JWKS_URL_ACCESS}",
+        "token.endpoint.auth.signing.alg": "RS256",
+        "client_credentials.use_refresh_token": "false",
+        "rollingstone.actor-type": "service"
+      },
+      "protocolMappers": [
+        { "name": "actor_type", "protocol": "openid-connect", "protocolMapper": "oidc-hardcoded-claim-mapper", "consentRequired": false,
+          "config": { "claim.name": "actor_type", "claim.value": "service", "jsonType.label": "String",
+                      "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true", "userinfo.token.claim": "false" } }
+      ],
+      "defaultClientScopes": ["basic", "acr", "roles", "rollingstone-tenant", "kc-admin-api"],
       "optionalClientScopes": []
     }${WORKLOAD_CLIENTS}
   ],
@@ -402,5 +599,13 @@
     { "alias": "rollingstone-privileged-role", "config": { "condUserRole": "rollingstone-privileged", "negate": "false" } }
   ],
 
-  "users": ${USERS}
+  "users": [
+    {
+      "username": "service-account-rollingstone-access-service-client",
+      "enabled": true,
+      "serviceAccountClientId": "rollingstone-access-service-client",
+      "realmRoles": [],
+      "clientRoles": { "realm-management": ["view-users", "manage-users"] }
+    }${USERS}
+  ]
 }

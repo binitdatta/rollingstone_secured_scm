@@ -130,6 +130,31 @@ All are free on your Mac today (checked 2026-12-10).
 - **Platform realm** `rollingstone-platform`, from its own template: a `platform-operator` human role (privileged: passkey) and no `tenant` claim on any token (DEV-12 point 2).
 - **Provisioner:** `rollingstone-tenant-provisioner`, a `private_key_jwt` client in `master` with `create-realm` only. `setup.sh platform` creates it once.
 - **Tests** (`KeycloakRealmIT` and new ones): no client except the provisioner can manage clients in a tenant realm; platform tokens have no `tenant` claim and are refused by tenant endpoints; workload clients authenticate through the JWKS URL.
+- **Built (section 2, 2026-12-10):**
+  - **Template version 2:**
+    - roles `master-data-maintainer` and `master-data-approver`;
+    - audience scopes and audience-only clients for the tenant, access, facility and master-data services;
+    - scope `facility.configure`;
+    - workload clients for the tenant and access services, by JWKS URL;
+    - the access service account with `view-users` and `manage-users`, scoped to exactly those.
+  - **The platform realm and the provisioner.** `setup.sh platform` imports the realm and creates the provisioner,
+    with `create-realm` only and no default roles.
+  - **The security starter** loads a service's key once and publishes the public half at `/actuator/jwks` on the
+    management port.
+  - **Changes from the plan text above:**
+    - **Path:** `/actuator/jwks`, not `/internal/jwks`, so the existing management-port security applies unchanged.
+    - **No inventory workload client yet.** Inventory calls no other service; a client is added when one needs it.
+    - **"Refused by tenant endpoints"** is proved in section 3, where the platform issuer is configured. Here the
+      tests prove that platform tokens carry no `tenant` claim.
+  - **Found while testing on Keycloak 26.8.2:**
+    - **New admin API requirements.** Admin API tokens need the `kc-admin-api` scope and the Admin API audience.
+      Keycloak also allows an admin action only when the role is both held and within the client's scope.
+    - **The provisioner therefore has full scope.** Its tokens carry no role claims, and its rights are exactly its
+      role mappings.
+    - **Realm names are visible.** Any holder of `create-realm` sees every realm's name, but no settings, users or
+      clients.
+  - **Keycloak 26.2.5 (D6):** 25 of 26 tests pass with RSA 4096 realm keys. The exception is DPoP for RF devices,
+    which needs `--features=dpop` on that release; RF devices arrive in Phase 7.
 
 ---
 
@@ -280,3 +305,4 @@ Every service gets:
 | 2026-12-10 | DEV-13: RabbitMQ replaces Kafka (deltas, entry conditions, ports, §2.1, §2.2, §5, AC11, build order). The policy-engine ADR in D2 is renumbered ADR-0006, since ADR-0005 now records the broker design. Node and RabbitMQ installs avoid Homebrew (Intel Mac). |
 | 2026-12-10 | Approved. Decisions D1–D7 recorded in §0 (D6: Keycloak stays 26.2.5). Node 24.24.0 installed. |
 | 2026-12-10 | Section 1 built: `rollingstone-messaging-starter`, inventory moved onto it, topology and users for the tenant, access, facility and master-data contexts. Stream replay moved to section 3. |
+| 2026-12-10 | Section 2 built (§2.4): template version 2, platform realm, provisioner, service keys by JWKS URL at `/actuator/jwks`. Changes from the plan text and the Keycloak 26.8/26.2.5 findings are recorded in §2.4. |

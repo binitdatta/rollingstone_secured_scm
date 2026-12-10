@@ -7,6 +7,9 @@
 #   prepare   generate passwords, workload keys and rendered realms (bootstrap.sh; git-ignored files only)
 #   mysql     create the rollingstone_inventory schema and its two least-privilege users (asks for the admin password)
 #   keycloak  import the rollingstone-tenant-a and rollingstone-tenant-b realms with kcadm.sh (asks for the admin password)
+#   platform  import the tenant-less rollingstone-platform realm, and create the rollingstone-tenant-provisioner client in
+#             the master realm: private_key_jwt through the tenant service's JWKS URL, realm role create-realm only
+#             (DEV-12; asks for the admin password). Nothing else in master is changed.
 #   rabbitmq  import the broker topology, users and permissions with rabbitmqctl (infra/rabbitmq; ADR-0005)
 #   env       write infra/local/.env.native for running the service with the "local" profile
 #   check     connect as the runtime user over TLS, fetch a workload token from each realm, list the broker permissions
@@ -16,7 +19,7 @@
 #   ROLLINGSTONE_MYSQL_CLIENT=mysql on PATH, else /usr/local/mysql/bin/mysql
 #   ROLLINGSTONE_KEYCLOAK_URL=http://localhost:8080  ROLLINGSTONE_KEYCLOAK_ADMIN=admin
 #   KEYCLOAK_HOME=directory of the Keycloak distribution (required for the keycloak step)
-#   ROLLINGSTONE_REPLACE_REALMS=1 deletes and re-imports existing rollingstone-tenant-* realms
+#   ROLLINGSTONE_REPLACE_REALMS=1 deletes and re-imports existing rollingstone-tenant-* and rollingstone-platform realms
 #   ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096 for Keycloak releases that reject the template's RSA 3072 realm key (26.2.x
 #     answers HTTP 500); only 4096 is accepted here, so the key never drops below the template's strength
 #   ROLLINGSTONE_INVENTORY_PORT=8090  ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT=8091 (8080 is Keycloak's)
@@ -28,8 +31,8 @@
 # never written to a file. POC (ADR-0001): synthetic data and locally generated secrets only. Production: managed database and
 # Keycloak per DEV-03 and DEV-07, secrets from a secret manager with workload identity (FEDRAMP §9).
 #
-# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; DEV-02 control 4, DEV-03, DEV-04, DEV-12, DEV-13; ADR-0005;
-# FEDRAMP §9
+# Implements: ADR-0001 §6; docs/plan/PHASE-2-FOUNDATION.md §4.1; docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.4, §5; DEV-02
+# control 4, DEV-03, DEV-04, DEV-12, DEV-13; ADR-0005; FEDRAMP §9
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -83,36 +86,27 @@ mysql_step() {
   echo "mysql: schema rollingstone_inventory, users rs_inventory_app (DML) and rs_inventory_migrator (DDL) are ready"
 }
 
-keycloak_step() {
+kcadm_login() {
   [ -n "${KEYCLOAK_HOME:-}" ] || die "set KEYCLOAK_HOME to your Keycloak directory (the one containing bin/kcadm.sh)"
-  local kcadm="$KEYCLOAK_HOME/bin/kcadm.sh"
-  [ -x "$kcadm" ] || die "$kcadm not found"
+  KCADM="$KEYCLOAK_HOME/bin/kcadm.sh"
+  [ -x "$KCADM" ] || die "$KCADM not found"
   [ -d "$KC_GEN/realms" ] || die "run the prepare step first"
-  # kcadm keeps its admin session in this file: git-ignored, private, and deleted when the step ends.
-  local config="$GEN/kcadm-session.json"
-  trap 'rm -f "$config"' RETURN
   echo "keycloak: logging in to $KEYCLOAK_URL realm master as $KEYCLOAK_ADMIN"
-  local login=(config credentials --config "$config" --server "$KEYCLOAK_URL" --realm master --user "$KEYCLOAK_ADMIN")
+  local login=(config credentials --config "$KCADM_CONFIG" --server "$KEYCLOAK_URL" --realm master --user "$KEYCLOAK_ADMIN")
   if [ -n "${ROLLINGSTONE_KEYCLOAK_ADMIN_PASSWORD:-}" ]; then
     login+=(--password "$ROLLINGSTONE_KEYCLOAK_ADMIN_PASSWORD")
   fi
-  "$kcadm" "${login[@]}"
-  for tenant in $TENANTS; do
-    local realm="rollingstone-$tenant"
-    if "$kcadm" get "realms/$realm" --config "$config" --fields realm >/dev/null 2>&1; then
-      if [ "${ROLLINGSTONE_REPLACE_REALMS:-0}" = "1" ]; then
-        "$kcadm" delete "realms/$realm" --config "$config"
-        echo "keycloak: deleted $realm"
-      else
-        echo "keycloak: $realm already exists; kept (ROLLINGSTONE_REPLACE_REALMS=1 re-imports it from the template)"
-        continue
-      fi
-    fi
-    local file="$KC_GEN/realms/$realm.json"
-    if [ -n "${ROLLINGSTONE_REALM_RSA_KEY_SIZE:-}" ]; then
-      [ "$ROLLINGSTONE_REALM_RSA_KEY_SIZE" = "4096" ] || die "ROLLINGSTONE_REALM_RSA_KEY_SIZE may only be 4096"
-      file="$KC_GEN/realms/$realm.rsa4096.json"
-      python3 - "$KC_GEN/realms/$realm.json" "$file" <<'PY'
+  "$KCADM" "${login[@]}"
+}
+
+# Prints the realm file to import: the rendered one, or a copy with an RSA 4096 realm key for Keycloak releases that
+# reject the template's 3072 (ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096; never weaker than the template).
+realm_file() {
+  local realm="$1" file="$KC_GEN/realms/$1.json"
+  if [ -n "${ROLLINGSTONE_REALM_RSA_KEY_SIZE:-}" ]; then
+    [ "$ROLLINGSTONE_REALM_RSA_KEY_SIZE" = "4096" ] || die "ROLLINGSTONE_REALM_RSA_KEY_SIZE may only be 4096"
+    file="$KC_GEN/realms/$realm.rsa4096.json"
+    python3 - "$KC_GEN/realms/$realm.json" "$file" <<'PY'
 import json, sys
 realm = json.load(open(sys.argv[1]))
 for key in realm["components"]["org.keycloak.keys.KeyProvider"]:
@@ -120,11 +114,64 @@ for key in realm["components"]["org.keycloak.keys.KeyProvider"]:
         key["config"]["keySize"] = ["4096"]
 json.dump(realm, open(sys.argv[2], "w"), indent=2)
 PY
-      echo "keycloak: $realm uses an RSA 4096 realm key (template: 3072) for this Keycloak release"
+    echo "keycloak: $realm uses an RSA 4096 realm key (template: 3072) for this Keycloak release" >&2
+  fi
+  echo "$file"
+}
+
+import_realm() {
+  local realm="$1"
+  if "$KCADM" get "realms/$realm" --config "$KCADM_CONFIG" --fields realm >/dev/null 2>&1; then
+    if [ "${ROLLINGSTONE_REPLACE_REALMS:-0}" = "1" ]; then
+      "$KCADM" delete "realms/$realm" --config "$KCADM_CONFIG"
+      echo "keycloak: deleted $realm"
+    else
+      echo "keycloak: $realm already exists; kept (ROLLINGSTONE_REPLACE_REALMS=1 re-imports it from the template)"
+      return 0
     fi
-    "$kcadm" create realms --config "$config" -f "$file"
-    echo "keycloak: imported $realm from the realm template"
+  fi
+  "$KCADM" create realms --config "$KCADM_CONFIG" -f "$(realm_file "$realm")"
+  echo "keycloak: imported $realm from its template"
+}
+
+keycloak_step() {
+  # kcadm keeps its admin session in this file: git-ignored, private, and deleted when the step ends.
+  KCADM_CONFIG="$GEN/kcadm-session.json"
+  trap 'rm -f "$KCADM_CONFIG"' RETURN
+  kcadm_login
+  for tenant in $TENANTS; do
+    import_realm "rollingstone-$tenant"
   done
+}
+
+PROVISIONER=rollingstone-tenant-provisioner
+
+platform_step() {
+  KCADM_CONFIG="$GEN/kcadm-session.json"
+  trap 'rm -f "$KCADM_CONFIG"' RETURN
+  [ -f "$KC_GEN/master-provisioner-client.json" ] || die "run the prepare step first"
+  kcadm_login
+  import_realm rollingstone-platform
+  # The provisioner: created once from infra/keycloak/master-provisioner-client.json; re-running updates it.
+  local id account
+  id=$("$KCADM" get clients -r master --config "$KCADM_CONFIG" -q clientId="$PROVISIONER" --fields id --format csv \
+    --noquotes)
+  if [ -n "$id" ]; then
+    "$KCADM" update "clients/$id" -r master --config "$KCADM_CONFIG" -f "$KC_GEN/master-provisioner-client.json"
+    echo "platform: updated $PROVISIONER in the master realm"
+  else
+    "$KCADM" create clients -r master --config "$KCADM_CONFIG" -f "$KC_GEN/master-provisioner-client.json"
+    echo "platform: created $PROVISIONER in the master realm"
+  fi
+  # Least privilege: create-realm and nothing else, not even the master realm's default roles. Keycloak then makes
+  # the provisioner administrator of each realm it creates, and of no other.
+  account="service-account-$PROVISIONER"
+  "$KCADM" add-roles -r master --config "$KCADM_CONFIG" --uusername "$account" --rolename create-realm
+  "$KCADM" remove-roles -r master --config "$KCADM_CONFIG" --uusername "$account" --rolename default-roles-master \
+    2>/dev/null || true
+  echo "platform: $PROVISIONER holds the master realm roles:"
+  "$KCADM" get-roles -r master --config "$KCADM_CONFIG" --uusername "$account" --fields name --format csv --noquotes
+  echo "platform: platform operator credentials are in $KC_GEN/platform-users.env (passkey registration at first sign-in)"
 }
 
 # The bounded contexts with an event stream and a service user in infra/rabbitmq/definitions.json.tmpl.
@@ -223,9 +270,10 @@ case "${1:-all}" in
   prepare) prepare ;;
   mysql) mysql_step ;;
   keycloak) keycloak_step ;;
+  platform) platform_step ;;
   rabbitmq) rabbitmq_step ;;
   env) env_step ;;
   check) check_step ;;
-  all) prepare; mysql_step; keycloak_step; rabbitmq_step; env_step; check_step ;;
-  *) die "unknown step '$1' (prepare | mysql | keycloak | rabbitmq | env | check | all)" ;;
+  all) prepare; mysql_step; keycloak_step; platform_step; rabbitmq_step; env_step; check_step ;;
+  *) die "unknown step '$1' (prepare | mysql | keycloak | platform | rabbitmq | env | check | all)" ;;
 esac

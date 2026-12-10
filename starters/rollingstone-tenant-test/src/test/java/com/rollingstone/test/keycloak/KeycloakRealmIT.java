@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.rollingstone.test.containers.KeycloakAdmin;
 import com.rollingstone.test.containers.RollingstoneKeycloak;
 import com.rollingstone.test.logscan.LogLeakCheckExtension;
 import com.rollingstone.test.tokens.KeycloakTokens;
@@ -29,7 +30,7 @@ import com.rollingstone.test.tokens.KeycloakTokens.TokenResponse;
 
 /**
  * The rendered realms in real Keycloak 26 (non-FIPS, ADR-0001; G21): every §3.2-§3.4 setting is checked through the
- * protocol, not just the JSON. Phase 2 plan §3; DEV-03..DEV-06, DEV-12; FEDRAMP §4, §7.
+ * protocol, not just the JSON. Phase 2 plan §3; Phase 3a plan §2.4; DEV-03..DEV-06, DEV-12; FEDRAMP §4, §7.
  */
 @ExtendWith(LogLeakCheckExtension.class)
 class KeycloakRealmIT {
@@ -243,6 +244,99 @@ class KeycloakRealmIT {
                         + "&response_type=code&redirect_uri=" + RollingstoneKeycloak.WEB_REDIRECT)).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(page.body()).doesNotContain("kc-register-form");
+    }
+
+    @Test
+    void serviceWorkloadClientsAuthenticateThroughTheirServiceJwksUrl() throws Exception {
+        TokenResponse response = KeycloakTokens.clientCredentials("tenant-b", "rollingstone-tenant-service-client");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        JWTClaimsSet claims = claims(response.accessToken());
+        assertThat(claims.getStringClaim("tenant")).isEqualTo("tenant-b");
+        assertThat(claims.getStringClaim("actor_type")).isEqualTo("service");
+        assertThat(claims.getAudience()).contains("rollingstone-facility-service");
+        assertThat(claims.getStringClaim("scope").split(" ")).contains("facility.configure");
+
+        // Signed with another service's key under the tenant service's key ID: not in the published set, refused.
+        RollingstoneKeycloak.Workload forged = new RollingstoneKeycloak.Workload("rollingstone-tenant-service-client",
+                RollingstoneKeycloak.serviceKey("tenant").keyId(), RollingstoneKeycloak.serviceKey("access").keyPair());
+        TokenResponse refused = KeycloakTokens.clientCredentials(KeycloakTokens.tokenEndpoint("tenant-b"), forged);
+        assertThat(refused.status()).as(refused.body()).isIn(400, 401);
+        assertThat(refused.accessToken()).isNull();
+    }
+
+    @Test
+    void theAccessServiceAdministersUsersButCannotManageClients() throws Exception {
+        TokenResponse response = KeycloakTokens.clientCredentials("tenant-a", "rollingstone-access-service-client");
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        KeycloakAdmin access = KeycloakAdmin.withToken(RollingstoneKeycloak.baseUrl(), response.accessToken());
+        assertThat(access.send("GET", "/admin/realms/rollingstone-tenant-a/users?max=5", null).statusCode()).isEqualTo(200);
+
+        HttpResponse<String> client = access.send("POST", "/admin/realms/rollingstone-tenant-a/clients",
+                "{\"clientId\":\"rollingstone-rogue-client\",\"publicClient\":true}");
+        assertThat(client.statusCode()).as(client.body()).isEqualTo(403);
+
+        KeycloakAdmin admin = KeycloakAdmin.bootstrapAdmin();
+        String realmManagement = realmManagementId(admin, "rollingstone-tenant-a");
+        String role = admin.send("GET", "/admin/realms/rollingstone-tenant-a/clients/" + realmManagement
+                + "/roles/manage-clients", null).body();
+        String self = admin.json(admin.send("GET", "/admin/realms/rollingstone-tenant-a/clients/"
+                + clientUuid(admin, "rollingstone-tenant-a", "rollingstone-access-service-client")
+                + "/service-account-user", null)).get("id").asString();
+        HttpResponse<String> escalate = access.send("POST", "/admin/realms/rollingstone-tenant-a/users/" + self
+                + "/role-mappings/clients/" + realmManagement, "[" + role + "]");
+        assertThat(escalate.statusCode()).as("DEV-12 Prevent: no self-grant of manage-clients").isEqualTo(403);
+
+        assertThat(access.send("GET", "/admin/realms/rollingstone-tenant-b/users?max=5", null).statusCode())
+                .as("a tenant-a token has no rights in tenant-b").isIn(401, 403);
+    }
+
+    @Test
+    void noIdentityInATenantRealmCanManageClients() throws Exception {
+        KeycloakAdmin admin = KeycloakAdmin.bootstrapAdmin();
+        for (String realm : List.of("rollingstone-tenant-a", "rollingstone-tenant-b")) {
+            String realmManagement = realmManagementId(admin, realm);
+            List<String> subjects = new java.util.ArrayList<>();
+            admin.json(admin.send("GET", "/admin/realms/" + realm + "/users?briefRepresentation=true&max=500", null))
+                    .forEach(user -> subjects.add(user.get("id").asString()));
+            for (JsonNode client : admin.json(admin.send("GET", "/admin/realms/" + realm + "/clients", null))) {
+                if (client.path("serviceAccountsEnabled").asBoolean()) {
+                    subjects.add(admin.json(admin.send("GET", "/admin/realms/" + realm + "/clients/"
+                            + client.get("id").asString() + "/service-account-user", null)).get("id").asString());
+                }
+            }
+            assertThat(subjects).hasSizeGreaterThan(RollingstoneKeycloak.DEFAULT_WORKLOADS.size());
+            for (String subject : subjects) {
+                String effective = admin.json(admin.send("GET", "/admin/realms/" + realm + "/users/" + subject
+                        + "/role-mappings/clients/" + realmManagement + "/composite", null)).toString();
+                assertThat(effective).as(realm + " " + subject)
+                        .doesNotContain("\"manage-clients\"", "\"realm-admin\"", "\"manage-realm\"");
+            }
+        }
+    }
+
+    @Test
+    void peopleGetTheNewServiceAudiencesAndTheMasterDataRolesExist() throws Exception {
+        TokenResponse response = KeycloakTokens.authorizationCode("tenant-b", "rollingstone-web",
+                RollingstoneKeycloak.WEB_REDIRECT, "supervisor", null);
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+        assertThat(claims(response.accessToken()).getAudience()).contains("rollingstone-tenant-service",
+                "rollingstone-access-service", "rollingstone-facility-service", "rollingstone-masterdata-service",
+                INVENTORY);
+        assertThat(claims(response.accessToken()).getStringClaim("scope")).doesNotContain("facility.configure");
+        KeycloakAdmin admin = KeycloakAdmin.bootstrapAdmin();
+        for (String role : List.of("master-data-maintainer", "master-data-approver")) {
+            assertThat(admin.send("GET", "/admin/realms/rollingstone-tenant-b/roles/" + role, null).statusCode())
+                    .isEqualTo(200);
+        }
+    }
+
+    static String realmManagementId(KeycloakAdmin admin, String realm) {
+        return clientUuid(admin, realm, "realm-management");
+    }
+
+    static String clientUuid(KeycloakAdmin admin, String realm, String clientId) {
+        return admin.json(admin.send("GET", "/admin/realms/" + realm + "/clients?clientId=" + clientId, null)).get(0)
+                .get("id").asString();
     }
 
     static JWTClaimsSet claims(String token) throws Exception {

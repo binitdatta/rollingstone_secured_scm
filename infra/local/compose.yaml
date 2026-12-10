@@ -49,6 +49,9 @@ services:
       KC_HTTP_ENABLED: "true"
     ports:
       - "127.0.0.1:${ROLLINGSTONE_KEYCLOAK_PORT:-8180}:8080"
+    # Workload clients fetch their service's public keys from /actuator/jwks on the host (D7, DEV-12).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ../keycloak/.generated/realms:/opt/keycloak/data/import:ro
     depends_on:

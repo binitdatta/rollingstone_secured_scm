@@ -6,10 +6,10 @@ import java.util.List;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.RSAKey;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2AuthorizedClientManager;
@@ -25,8 +25,6 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 
-import com.rollingstone.security.config.RollingstoneSecurityProperties;
-
 /**
  * Outbound machine calls: client credentials with {@code private_key_jwt} client authentication only. Any client
  * registration that uses a client secret, or any grant other than client credentials, fails startup (DEV-04: no shared
@@ -35,23 +33,21 @@ import com.rollingstone.security.config.RollingstoneSecurityProperties;
  * <p>Implements: DEV-04, DEV-12; FEDRAMP §4 "OAuth2", §12 "REST and services"; docs/plan/PHASE-2-FOUNDATION.md §2.1
  * "Outbound machine calls".
  */
-@AutoConfiguration(after = OAuth2ClientAutoConfiguration.class)
+@AutoConfiguration(after = { OAuth2ClientAutoConfiguration.class, WorkloadKeyAutoConfiguration.class })
 @ConditionalOnBean(ClientRegistrationRepository.class)
-@EnableConfigurationProperties(RollingstoneSecurityProperties.class)
 public class PrivateKeyJwtClientAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(OAuth2AuthorizedClientManager.class)
     OAuth2AuthorizedClientManager rollingstoneAuthorizedClientManager(ClientRegistrationRepository registrations,
-            OAuth2AuthorizedClientService clientService, RollingstoneSecurityProperties properties) {
+            OAuth2AuthorizedClientService clientService, ObjectProvider<WorkloadSigningKey> signingKey) {
         requireOnlyPrivateKeyJwt(registrations);
-        if (properties.getClient().getSigningKeyLocation() == null) {
+        WorkloadSigningKey key = signingKey.getIfAvailable();
+        if (key == null) {
             throw new IllegalStateException("rollingstone.security.client.signing-key-location must point to the "
                     + "workload's PEM signing key mounted by the secret manager (DEV-04)");
         }
-        RSAKey signingKey = PrivateKeyJwtKeys.load(properties.getClient().getSigningKeyLocation(),
-                properties.getClient().getKeyId());
-        return clientManager(registrations, clientService, signingKey);
+        return clientManager(registrations, clientService, key.key());
     }
 
     /** Builds the manager; public for tests and for services that manage their own registrations. */

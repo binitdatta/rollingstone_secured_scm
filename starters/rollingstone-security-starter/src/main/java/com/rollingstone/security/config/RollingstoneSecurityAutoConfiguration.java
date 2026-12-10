@@ -44,6 +44,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import com.rollingstone.security.client.WorkloadJwksEndpoint;
 import com.rollingstone.security.token.ConfiguredTrustedIssuerRegistry;
 import com.rollingstone.security.token.RollingstoneAuthenticationManagerResolver;
 import com.rollingstone.security.token.RollingstoneJwtValidators;
@@ -124,13 +125,16 @@ public class RollingstoneSecurityAutoConfiguration {
         return new RollingstoneAccessDeniedHandler(listeners.orderedStream().toList());
     }
 
-    /** Actuator: only on the management port; health and Prometheus open to the private network, everything else denied. */
+    /**
+     * Actuator: only on the management port. Health, Prometheus and the workload JWKS (public keys, fetched by Keycloak;
+     * DEV-12) are open to the private network; everything else is denied.
+     */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE + 10)
     SecurityFilterChain rollingstoneManagementSecurityFilterChain(HttpSecurity http) throws Exception {
         http.securityMatcher(EndpointRequest.toAnyEndpoint())
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(EndpointRequest.to("health", "prometheus")).permitAll()
+                        .requestMatchers(EndpointRequest.to("health", "prometheus", WorkloadJwksEndpoint.ID)).permitAll()
                         .anyRequest().denyAll())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.disable())

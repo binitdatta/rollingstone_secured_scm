@@ -103,6 +103,14 @@ public final class KeycloakTokens {
                 "client_assertion", clientAssertion(clientId, workload, tokenEndpoint)), Map.of());
     }
 
+    /** Client credentials with {@code private_key_jwt} at any token endpoint (e.g. the master realm's provisioner). */
+    public static TokenResponse clientCredentials(String tokenEndpoint, Workload workload) {
+        return post(HttpClient.newHttpClient(), tokenEndpoint, Map.of(
+                "grant_type", "client_credentials",
+                "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                "client_assertion", clientAssertion(workload.clientId(), workload, tokenEndpoint)), Map.of());
+    }
+
     /** A client assertion as Spring's NimbusJwtClientAuthenticationParametersConverter builds it. */
     public static String clientAssertion(String clientId, Workload workload, String audience) {
         Instant now = Instant.now();

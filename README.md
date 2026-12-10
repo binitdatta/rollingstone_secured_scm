@@ -112,7 +112,7 @@ terminal: it asks for the MySQL and Keycloak admin passwords and never stores th
 
 ```bash
 export KEYCLOAK_HOME=/path/to/keycloak-26.x            # the directory containing bin/kcadm.sh
-infra/local/native/setup.sh                            # prepare, mysql, keycloak, rabbitmq, env, check
+infra/local/native/setup.sh                            # prepare, mysql, keycloak, platform, rabbitmq, env, check
 # Defaults: MySQL 127.0.0.1:3306 as root, Keycloak http://localhost:8080 as admin; override with
 # ROLLINGSTONE_MYSQL_PORT, ROLLINGSTONE_MYSQL_ADMIN, ROLLINGSTONE_KEYCLOAK_URL, ROLLINGSTONE_KEYCLOAK_ADMIN.
 # RabbitMQ: localhost:5672 through rabbitmqctl; override with ROLLINGSTONE_RABBITMQ_PORT, ROLLINGSTONE_RABBITMQCTL.
@@ -128,13 +128,20 @@ TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-
 curl -H "Authorization: Bearer $TOKEN" "http://localhost:8090/v1/inventory/availability?warehouseId=WH-1&sku=SKU-1"
 ```
 
-What it changes on your servers: a `rollingstone_inventory` schema with the users `rs_inventory_app` (DML only) and
-`rs_inventory_migrator` (DDL), both TLS-only; and the realms `rollingstone-tenant-a` and `rollingstone-tenant-b`.
+What it changes on your servers:
+- **MySQL:** a `rollingstone_inventory` schema with two TLS-only users: `rs_inventory_app` (DML only) and
+  `rs_inventory_migrator` (DDL).
+- **Keycloak:**
+  - the realms `rollingstone-tenant-a`, `rollingstone-tenant-b` and `rollingstone-platform`;
+  - in `master`, one client, `rollingstone-tenant-provisioner`. Its service account holds `create-realm` only
+    (`setup.sh platform`; DEV-12).
+
+  Nothing else in `master` is changed.
 Re-import the realms after a template change with `ROLLINGSTONE_REPLACE_REALMS=1 infra/local/native/setup.sh keycloak`.
 Keycloak 26.2.x rejects the template's RSA 3072 realm key (HTTP 500 on import); for such a release, set
 `ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096` (the only value allowed, so the key is never weaker than the template's).
-To remove everything: `DROP DATABASE rollingstone_inventory; DROP USER rs_inventory_app, rs_inventory_migrator;` and
-delete the two realms.
+To remove everything: `DROP DATABASE rollingstone_inventory; DROP USER rs_inventory_app, rs_inventory_migrator;`,
+delete the three realms, and delete the `rollingstone-tenant-provisioner` client from `master`.
 
 ### Running from IntelliJ IDEA (Community Edition is enough)
 

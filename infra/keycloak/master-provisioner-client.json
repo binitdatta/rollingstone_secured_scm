@@ -1,0 +1,30 @@
+{
+  "clientId": "rollingstone-tenant-provisioner",
+  "name": "Rollingstone tenant provisioner",
+  "description": "rollingstone-tenant-service only (DEV-12). Roles: create-realm, then admin of the realms it creates (full scope, no role claims in tokens). private_key_jwt by the tenant service JWKS URL (D7). WMS §14",
+  "enabled": true,
+  "protocol": "openid-connect",
+  "publicClient": false,
+  "bearerOnly": false,
+  "clientAuthenticatorType": "client-jwt",
+  "standardFlowEnabled": false,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": true,
+  "fullScopeAllowed": true,
+  "redirectUris": [],
+  "webOrigins": [],
+  "attributes": {
+    "use.jwks.url": "true",
+    "jwks.url": "${JWKS_URL_TENANT}",
+    "token.endpoint.auth.signing.alg": "RS256",
+    "client_credentials.use_refresh_token": "false",
+    "oauth2.device.authorization.grant.enabled": "false",
+    "oidc.ciba.grant.enabled": "false"
+  },
+  "defaultClientScopes": [
+    "basic",
+    "kc-admin-api"
+  ],
+  "optionalClientScopes": []
+}

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # One-time setup for the Rollingstone local stack. Generates, into git-ignored files only:
 #   - local database passwords (infra/local/.generated/mysql.env, keycloak.env, infra/local/.env.local)
-#   - private_key_jwt key pairs for the workload clients (infra/local/.generated/keys/<tenant>/<client>.pem)
-#   - the rendered tenant realms and synthetic test-user passwords (infra/keycloak/.generated/)
+#   - private_key_jwt key pairs for the stand-in workload clients (infra/local/.generated/keys/<tenant>/<client>.pem)
+#   - one workload key per service whose clients use a JWKS URL (infra/local/.generated/keys/services/; D7, DEV-12)
+#   - the rendered tenant realms, the rollingstone-platform realm, the master-realm provisioner client and synthetic
+#     test-user passwords (infra/keycloak/.generated/)
 #   - RabbitMQ user passwords (infra/local/.generated/rabbitmq.env) and the rendered broker topology
 #     (infra/local/.generated/rabbitmq/definitions.json, from infra/rabbitmq/definitions.json.tmpl; ADR-0005)
 # Existing values are kept, so it is safe to re-run; pass --force to regenerate everything (then also run
@@ -11,7 +13,8 @@
 # POC (ADR-0001): local secrets are generated here. Production: a secret manager or KMS with workload identity
 # (FEDRAMP §9); signing keys in KMS (DEV-04).
 #
-# Implements: ADR-0001 §3, §6; docs/plan/PHASE-2-FOUNDATION.md §4.1 "Credentials"; DEV-04, DEV-12, DEV-13; ADR-0005; FEDRAMP §9
+# Implements: ADR-0001 §3, §6; docs/plan/PHASE-2-FOUNDATION.md §4.1 "Credentials"; docs/plan/PHASE-3A-SAAS-FOUNDATION.md
+# §2.4; DEV-04, DEV-12, DEV-13; ADR-0005; FEDRAMP §9
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,6 +24,10 @@ KC_GEN="$ROOT/infra/keycloak/.generated"
 TENANTS="tenant-a tenant-b"
 # client-id:scopes:actor-type for each tenant realm (stand-ins for the calling services, DEV-12)
 WORKLOADS="rollingstone-inbound-service-client:inventory.receive:service rollingstone-wave-planning-service-client:inventory.reserve,inventory.read:service"
+# Services with a workload key published at /actuator/jwks on their management port (context:management-port; D7).
+SERVICE_KEYS="tenant:${ROLLINGSTONE_TENANT_MANAGEMENT_PORT:-8093} access:${ROLLINGSTONE_ACCESS_MANAGEMENT_PORT:-8095}"
+# The platform operator's command line signs in through a loopback redirect (RFC 8252).
+PLATFORM_CLI_PORT="${ROLLINGSTONE_PLATFORM_CLI_PORT:-4299}"
 # 3307 by default, so the stack does not clash with a developer's own MySQL on 3306.
 MYSQL_PORT="${ROLLINGSTONE_MYSQL_PORT:-3307}"
 KEYCLOAK_PORT="${ROLLINGSTONE_KEYCLOAK_PORT:-8180}"
@@ -131,7 +138,27 @@ ROLLINGSTONE_RABBITMQ_USERNAME='rollingstone-inventory-service'
 ROLLINGSTONE_RABBITMQ_PASSWORD='$RABBITMQ_INVENTORY_PASSWORD'
 ENV
 
-# Workload key pairs (RSA 3072, PKCS#8) and the rendered realms.
+new_key() {
+  if [ ! -f "$1" ]; then
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$1" 2>/dev/null
+    chmod 600 "$1"
+  fi
+}
+
+# One workload key per service (D7). Keycloak fetches its public half from the service's management port: a native
+# Keycloak reaches the services on localhost, the Compose one through the Docker host gateway.
+if [ "${ROLLINGSTONE_NATIVE:-0}" = "1" ]; then JWKS_HOST=localhost; else JWKS_HOST=host.docker.internal; fi
+mkdir -p "$GEN/keys/services"
+jwks_args=()
+for entry in $SERVICE_KEYS; do
+  context=${entry%%:*}
+  new_key "$GEN/keys/services/rollingstone-$context-service.pem"
+  url="http://$JWKS_HOST:${entry#*:}/actuator/jwks"
+  jwks_args+=(--service-jwks-url "$context=$url")
+  if [ "$context" = "tenant" ]; then TENANT_JWKS_URL="$url"; fi
+done
+
+# Stand-in workload key pairs (RSA 3072, PKCS#8) and the rendered realms.
 RENDERER="$ROOT/infra/keycloak/renderer/com/rollingstone/keycloak/RealmRenderer.java"
 for tenant in $TENANTS; do
   mkdir -p "$GEN/keys/$tenant"
@@ -142,10 +169,7 @@ for tenant in $TENANTS; do
     scopes=${rest%%:*}
     actor=${rest#*:}
     key="$GEN/keys/$tenant/$client.pem"
-    if [ ! -f "$key" ]; then
-      openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key" 2>/dev/null
-      chmod 600 "$key"
-    fi
+    new_key "$key"
     args+=(--workload-client "$client=$key=$client-$tenant-1=$scopes=$actor")
   done
   java "$RENDERER" \
@@ -156,8 +180,17 @@ for tenant in $TENANTS; do
     --web-redirect "http://localhost:4200/callback" \
     --web-origin "http://localhost:4200" \
     --rf-redirect "http://localhost:4201/callback" \
-    "${args[@]}"
+    "${jwks_args[@]}" "${args[@]}"
 done
+
+# The tenant-less platform realm (DEV-12 point 2) and the master-realm provisioner client (native/setup.sh platform).
+java "$RENDERER" \
+  --platform-template "$ROOT/infra/keycloak/platform-realm-template.json" \
+  --out "$KC_GEN/realms/rollingstone-platform.json" \
+  --credentials-out "$KC_GEN/platform-users.env" \
+  --cli-redirect "http://127.0.0.1:$PLATFORM_CLI_PORT/callback"
+sed "s#\${JWKS_URL_TENANT}#$TENANT_JWKS_URL#" "$ROOT/infra/keycloak/master-provisioner-client.json" \
+  > "$KC_GEN/master-provisioner-client.json"
 
 cat <<DONE
 
@@ -166,7 +199,8 @@ Rollingstone local stack is ready to start:
 MySQL:        localhost:$MYSQL_PORT (TLS required)
 Keycloak:     http://localhost:$KEYCLOAK_PORT (admin console: user rollingstone-local-admin, password in $GEN/keycloak.env)
 RabbitMQ:     localhost:$RABBITMQ_PORT; console http://localhost:$RABBITMQ_MANAGEMENT_PORT (user rollingstone-broker-admin, password in $GEN/rabbitmq.env)
-Realms:       rollingstone-tenant-a, rollingstone-tenant-b (synthetic users in $KC_GEN/<tenant>-users.env)
+Realms:       rollingstone-tenant-a, rollingstone-tenant-b, rollingstone-platform (synthetic users in $KC_GEN/*-users.env)
+Service keys: $GEN/keys/services (public halves served by each service at /actuator/jwks)
 Service env:  $LOCAL/.env.local
 Note: the realms are imported only when Keycloak first starts on an empty database. After re-rendering, reset with
   docker compose -f infra/local/compose.yaml down -v
