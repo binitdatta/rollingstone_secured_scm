@@ -33,7 +33,7 @@
     <!-- Runtime base image for Jib, pinned by digest (ADR-0004). Tag: eclipse-temurin:21.0.13.1_2-jre-noble. -->
     <rollingstone.jre.image>eclipse-temurin@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443</rollingstone.jre.image>
 
-    <compiler-plugin.version>3.15.0</compiler-plugin.version>
+    <compiler-plugin.version>3.16.0</compiler-plugin.version>
     <surefire.version>3.5.6</surefire.version>
     <enforcer-plugin.version>3.6.2</enforcer-plugin.version>
     <cyclonedx-plugin.version>2.9.3</cyclonedx-plugin.version>
