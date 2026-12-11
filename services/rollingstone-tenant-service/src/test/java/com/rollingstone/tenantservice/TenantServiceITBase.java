@@ -59,6 +59,7 @@ abstract class TenantServiceITBase {
     static final String USERS_TEMPLATE = "infra/local/mysql/rollingstone-users.sql.tmpl";
     static final Map<String, String> DB = RollingstoneMySql.provisionFromTemplate(USERS_TEMPLATE);
     static final TestIssuer PLATFORM = new TestIssuer("platform");
+    static final StubAccessService ACCESS = new StubAccessService();
     static final JsonMapper JSON = new JsonMapper();
     static final String AUDIENCE = "rollingstone-tenant-service";
 
@@ -98,6 +99,7 @@ abstract class TenantServiceITBase {
                 registry.add("rollingstone.tenant.realm.service-jwks-urls." + context, () -> url));
         registry.add("rollingstone.tenant.realm.rsa-key-size",
                 () -> System.getProperty("rollingstone.test.realm-rsa-key-size", "3072"));
+        registry.add("rollingstone.tenant.access-url", ACCESS::url);
         registry.add("rollingstone.audit.relay-enabled", () -> "true");
         registry.add("server.port", () -> "0");
         registry.add("management.server.port", () -> "0");
@@ -225,6 +227,12 @@ abstract class TenantServiceITBase {
 
     static JsonNode json(HttpResponse<String> response) {
         return JSON.readTree(response.body());
+    }
+
+    /** The Keycloak ID of the tenant's first administrator. */
+    String administratorId(String tenantKey) {
+        return admin.json(admin.send("GET", "/admin/realms/rollingstone-" + tenantKey
+                + "/users?exact=true&username=administrator", null)).get(0).get("id").asString();
     }
 
     int realmStatus(String tenantKey) {

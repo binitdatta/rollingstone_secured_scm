@@ -102,6 +102,20 @@ class CrossTenantIT extends AccessITBase {
     }
 
     @Test
+    @CrossTenantTest(endpoints = "POST /v1/access/bootstrap/administrator-scope")
+    void anotherTenantsAdministratorCannotBeBootstrapped() {
+        Person administrator = newPerson("tenant-a", ADMIN_ROLE);
+        String tenantB = REALMS.token("tenant-b", AUDIENCE, claims -> claims.claim("azp", "rollingstone-tenant-service-client")
+                .claim("scope", "access.bootstrap"));
+        assertThat(send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(
+                "http://localhost:" + port + "/v1/access/bootstrap/administrator-scope"))
+                .header("Authorization", "Bearer " + tenantB).header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"userId\": \"" + administrator.id() + "\"}"))
+                .build()).statusCode()).isEqualTo(404);
+        assertThat(count("SELECT COUNT(*) FROM user_access WHERE subject = ?", administrator.id())).isZero();
+    }
+
+    @Test
     @CrossTenantTest(sqlAccess = { "AccessStore#find", "AccessStore#record", "AccessStore#write",
             "AccessStore#history" })
     void theStoreKeepsTenantsApart() {

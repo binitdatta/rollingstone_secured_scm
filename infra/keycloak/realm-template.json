@@ -4,7 +4,7 @@
   "enabled": true,
   "attributes": {
     "rollingstone.template": "Implements: DEV-03, DEV-04, DEV-05, DEV-06, DEV-12; FEDRAMP §4, §7; WMS §15, §16; ADR-0006; docs/plan/PHASE-2-FOUNDATION.md §3; docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.4",
-    "rollingstone.template.version": "2",
+    "rollingstone.template.version": "3",
     "rollingstone.tenant": "${TENANT_KEY}"
   },
   "sslRequired": "external",
@@ -250,13 +250,13 @@
       ]
     },
     {
-      "name": "facility.configure",
-      "description": "Apply baseline facility configuration during provisioning (rollingstone-tenant-service)",
+      "name": "access.bootstrap",
+      "description": "Grant the first tenant administrator scope ALL, once, during provisioning (rollingstone-tenant-service; ADR-0006 §4)",
       "protocol": "openid-connect",
       "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "false" },
       "protocolMappers": [
-        { "name": "facility audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
-          "config": { "included.client.audience": "rollingstone-facility-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
+        { "name": "access audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper", "consentRequired": false,
+          "config": { "included.client.audience": "rollingstone-access-service", "access.token.claim": "true", "introspection.token.claim": "true" } }
       ]
     },
     {
@@ -463,7 +463,7 @@
     },
     {
       "clientId": "rollingstone-tenant-service-client",
-      "name": "Workload client of rollingstone-tenant-service (DEV-12): baseline configuration during provisioning",
+      "name": "Workload client of rollingstone-tenant-service (DEV-12): the first administrator's scope during provisioning",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -488,7 +488,7 @@
           "config": { "claim.name": "actor_type", "claim.value": "service", "jsonType.label": "String",
                       "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true", "userinfo.token.claim": "false" } }
       ],
-      "defaultClientScopes": ["basic", "acr", "roles", "rollingstone-tenant", "facility.configure"],
+      "defaultClientScopes": ["basic", "acr", "roles", "rollingstone-tenant", "access.bootstrap"],
       "optionalClientScopes": []
     },
     {

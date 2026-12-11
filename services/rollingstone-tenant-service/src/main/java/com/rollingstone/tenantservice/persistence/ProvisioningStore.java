@@ -53,6 +53,21 @@ public class ProvisioningStore {
     }
 
     /** The latest attempt, with its steps. */
+    /**
+     * Reopens a completed run so that steps added since it completed run too (a provisioning upgrade).
+     *
+     * @return false if the run is not completed (another request reopened it)
+     */
+    public boolean reopen(TenantKey tenant, String runId, Instant now) {
+        return jdbc.sql("""
+                UPDATE provisioning_run SET status = 'RUNNING', completed_at = NULL, updated_at = :now
+                WHERE tenant_id = :tenant AND run_id = :run AND status = 'COMPLETED'""")
+                .param("now", Timestamp.from(now))
+                .param("tenant", tenant.value())
+                .param("run", runId)
+                .update() == 1;
+    }
+
     public Optional<ProvisioningRun> latest(TenantKey tenant) {
         return jdbc.sql("""
                 SELECT run_id, tenant_id, attempt, status, idempotency_key, last_error, realm_removed, created_at,

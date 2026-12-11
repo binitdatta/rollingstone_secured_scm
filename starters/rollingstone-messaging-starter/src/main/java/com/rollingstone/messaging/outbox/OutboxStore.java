@@ -7,6 +7,9 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.rollingstone.tenant.TenantKey;
@@ -27,8 +30,37 @@ public class OutboxStore {
 
     private final JdbcClient jdbc;
 
+    /** One outbox row of {@link #appendAll}. */
+    public record Row(String eventId, String eventType, String aggregateId, String envelope, Instant occurredAt) {
+    }
+
+    private static final int BATCH = 1000;
+
+    private final NamedParameterJdbcTemplate batch;
+
     public OutboxStore(DataSource dataSource) {
         this.jdbc = JdbcClient.create(dataSource);
+        this.batch = new NamedParameterJdbcTemplate(dataSource);
+    }
+
+    /**
+     * Appends many rows of one tenant as JDBC batches, in the caller's transaction: for bulk changes, where one
+     * round trip per event would dominate the transaction.
+     */
+    public void appendAll(TenantKey tenant, List<Row> rows) {
+        for (int from = 0; from < rows.size(); from += BATCH) {
+            SqlParameterSource[] parameters = rows.subList(from, Math.min(rows.size(), from + BATCH)).stream()
+                    .map(row -> new MapSqlParameterSource()
+                            .addValue("tenant", tenant.value())
+                            .addValue("eventId", row.eventId())
+                            .addValue("type", row.eventType())
+                            .addValue("aggregate", row.aggregateId())
+                            .addValue("envelope", row.envelope())
+                            .addValue("occurredAt", Timestamp.from(row.occurredAt())))
+                    .toArray(SqlParameterSource[]::new);
+            batch.batchUpdate("INSERT INTO outbox (tenant_id, event_id, event_type, aggregate_id, envelope, occurred_at)"
+                    + " VALUES (:tenant, :eventId, :type, :aggregate, :envelope, :occurredAt)", parameters);
+        }
     }
 
     public void append(TenantKey tenant, String eventId, String eventType, String aggregateId, String envelope,

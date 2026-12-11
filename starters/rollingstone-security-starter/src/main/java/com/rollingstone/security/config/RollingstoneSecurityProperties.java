@@ -45,8 +45,11 @@ public class RollingstoneSecurityProperties {
     /** Require DPoP-bound tokens for this audience (DEV-05; switched on with the RF slice). */
     private boolean requireDpop;
 
-    /** Version of the authorization policy, recorded in audit events (FEDRAMP §10; WMS §15 "Audit"). */
-    private String policyVersion = "rollingstone-policy-1";
+    /**
+     * Version of the authorization policy, recorded in audit events (FEDRAMP §10; WMS §15 "Audit"). Each service sets
+     * its own; the default names role checks alone. The policy starter appends its evaluator's version (ADR-0006).
+     */
+    private String policyVersion = "rollingstone-roles-1";
 
     private Duration jwksConnectTimeout = Duration.ofSeconds(2);
 

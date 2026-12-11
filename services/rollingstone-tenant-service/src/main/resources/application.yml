@@ -55,6 +55,8 @@ rollingstone:
     tenant-registry:
       enabled: true
   tenant:
+    # Provisioning asks the access service to give each tenant's first administrator scope ALL (ADR-0006 §4).
+    access-url: ${ROLLINGSTONE_TENANT_ACCESS_URL:http://localhost:8094}
     realm:
       web-redirect-uris: ${ROLLINGSTONE_PORTAL_REDIRECT_URIS:http://localhost:4200/*}
       web-origins: ${ROLLINGSTONE_PORTAL_ORIGINS:http://localhost:4200}

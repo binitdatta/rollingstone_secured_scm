@@ -75,7 +75,8 @@ never used by a Rollingstone service: it is left for a developer's own Keycloak.
 | `rollingstone-inventory-service` API / actuator | 8090 / 8091 |
 | `rollingstone-tenant-service` API / actuator and `/actuator/jwks` | 8092 / 8093 |
 | `rollingstone-access-service` API / actuator and `/actuator/jwks` | 8094 / 8095 |
-| Facility, master-data services (Phase 3a) | 8096 / 8097, 8098 / 8099 |
+| `rollingstone-facility-service` API / actuator | 8096 / 8097 |
+| Master-data service (Phase 3a) | 8098 / 8099 |
 | Platform operator sign-in (`tenant-api.sh`, loopback redirect) | 127.0.0.1:4299 |
 
 ### Inventory service on the local stack
@@ -141,14 +142,19 @@ infra/local/api/access-api.sh tenant-a roles           # signs you in as tenant-
 infra/local/api/access-api.sh tenant-a scopes picker.tenant-a WH1 WH2/Z1
 infra/local/api/inventory-api.sh --sku SKU-1 --quantity 25 --tenant tenant-b
 
+SPRING_PROFILES_ACTIVE=local java -jar \
+  services/rollingstone-facility-service/target/rollingstone-facility-service-0.1.0-SNAPSHOT.jar     # :8096, actuator :8097
+infra/local/api/facility-api.sh tenant-a create-warehouse WH1 "Synthetic DC 1" America/Chicago
+infra/local/api/facility-api.sh tenant-a generate WH1 RSV "{zone}-{aisle}-{bay}-{level}" 1-20:2 1-50:3 A,B,C,D
+
 TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)
 curl -H "Authorization: Bearer $TOKEN" "http://localhost:8090/v1/inventory/availability?warehouseId=WH-1&sku=SKU-1"
 ```
 
 What it changes on your servers:
-- **MySQL:** the schemas `rollingstone_inventory` and `rollingstone_tenant`, each with two TLS-only users: a DML-only
-  runtime user (`rs_inventory_app`, `rs_tenant_app`) and a DDL user for Flyway (`rs_inventory_migrator`,
-  `rs_tenant_migrator`).
+- **MySQL:** one schema per service (`rollingstone_inventory`, `rollingstone_tenant`, `rollingstone_access`,
+  `rollingstone_facility`), each with two TLS-only users: a DML-only runtime user (`rs_<service>_app`) and a DDL user
+  for Flyway (`rs_<service>_migrator`).
 - **Keycloak:**
   - the `rollingstone-platform` realm, with synthetic platform operators in
     `infra/keycloak/.generated/platform-users.env`. A passkey is registered at first sign-in;
@@ -167,8 +173,8 @@ service now trusts a tenant only after the tenant service activates it. Delete t
 Keycloak 26.2.x rejects the template's RSA 3072 realm key (HTTP 500 on import). For such a release, set
 `ROLLINGSTONE_REALM_RSA_KEY_SIZE=4096`. It is the only value allowed, so the key is never weaker than the template's.
 It applies to the platform realm and, through the `env` step, to every realm the tenant service provisions.
-To remove everything: `DROP DATABASE rollingstone_inventory; DROP DATABASE rollingstone_tenant;` and
-`DROP USER rs_inventory_app, rs_inventory_migrator, rs_tenant_app, rs_tenant_migrator;`, delete the realms, and
+To remove everything: drop each `rollingstone_<service>` schema and its `rs_<service>_app` and `rs_<service>_migrator`
+users, delete the realms, and
 delete the `rollingstone-tenant-provisioner` client from `master`.
 
 The Compose stack does not yet create the provisioner client, so provisioning runs on the native stack until Phase 3a

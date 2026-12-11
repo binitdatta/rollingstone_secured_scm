@@ -84,7 +84,7 @@ public class PlatformTenantController {
                 idempotencyKey, operator.subject());
         HttpStatus status = switch (result.outcome()) {
             case COMPLETED -> HttpStatus.CREATED;
-            case ALREADY_PROVISIONED -> HttpStatus.OK;
+            case ALREADY_PROVISIONED, UPDATED -> HttpStatus.OK;
             case RESUMABLE -> HttpStatus.ACCEPTED;
         };
         AdministratorView administrator = result.administrator() == null ? null

@@ -83,7 +83,8 @@ class CrossTenantIT extends TenantServiceITBase {
     @Test
     @CrossTenantTest(sqlAccess = { "ProvisioningStore#start", "ProvisioningStore#latest", "ProvisioningStore#isAttemptOf",
             "ProvisioningStore#claim", "ProvisioningStore#release", "ProvisioningStore#recordError",
-            "ProvisioningStore#complete", "ProvisioningStore#fail", "ProvisioningStore#recordStep" })
+            "ProvisioningStore#complete", "ProvisioningStore#fail", "ProvisioningStore#recordStep",
+            "ProvisioningStore#reopen" })
     void theProvisioningStoreIgnoresAnotherTenantsRun() {
         TenantKey a = TenantKey.of(newTenantKey());
         TenantKey b = TenantKey.of(newTenantKey());
@@ -115,6 +116,11 @@ class CrossTenantIT extends TenantServiceITBase {
         });
         assertThat(runs.latest(b).orElseThrow().runId()).isNotEqualTo(runA.runId());
         assertThat(runs.claim(a, runA.runId(), "owner", now, now.plusSeconds(60))).isTrue();
+
+        runs.complete(a, runA.runId(), now);
+        assertThat(runs.reopen(b, runA.runId(), now)).isFalse();
+        assertThat(runs.latest(a).orElseThrow().status()).isEqualTo(ProvisioningRun.Status.COMPLETED);
+        assertThat(runs.reopen(a, runA.runId(), now)).isTrue();
     }
 
     @Test

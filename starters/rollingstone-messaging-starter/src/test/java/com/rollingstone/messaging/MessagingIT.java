@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -221,7 +222,7 @@ class MessagingIT {
         assertThat(inbox.contains(A, QUEUE, poison.eventId())).isFalse();
     }
 
-    @CrossTenantTest(sqlAccess = { "OutboxStore#append", "OutboxStore#lockPending", "OutboxStore#markPublished",
+    @CrossTenantTest(sqlAccess = { "OutboxStore#append", "OutboxStore#appendAll", "OutboxStore#lockPending", "OutboxStore#markPublished",
             "OutboxStore#oldestPending", "OutboxStore#countPending" })
     void outboxRowsAreBoundToTheirTenant() {
         EventEnvelope event = writer.write(A, FixtureHandler.CHANGED, id(), 1, "tenant-a only");
@@ -234,7 +235,15 @@ class MessagingIT {
         assertThat(jdbc.sql("SELECT COUNT(*) FROM outbox WHERE id = ? AND published_at IS NULL").param(id)
                 .query(Long.class).single()).isEqualTo(1);
         assertThat(outboxStore.countPending(TenantPartition.of(A))).isPositive();
+        // The batch path binds every row to the tenant too, and the relay publishes them like any other.
+        List<EventEnvelope> batch = writer.writeAll(A, FixtureHandler.CHANGED, List.of(id(), id(), id()), "batch");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM outbox WHERE tenant_id = 'tenant-a' AND event_id IN (:ids)")
+                .param("ids", batch.stream().map(EventEnvelope::eventId).toList()).query(Long.class).single())
+                .isEqualTo(3);
+        assertThat(outboxStore.lockPending(b, 1000)).noneMatch(row -> batch.stream()
+                .anyMatch(written -> written.eventId().equals(row.eventId())));
         relay.relayOnce();
+        await(() -> batch.stream().allMatch(written -> handler.calls(written.eventId()) > 0));
     }
 
     @CrossTenantTest(sqlAccess = { "InboxStore#recordFirstDelivery", "InboxStore#contains" })

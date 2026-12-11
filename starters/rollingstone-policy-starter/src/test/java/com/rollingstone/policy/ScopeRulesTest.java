@@ -56,6 +56,20 @@ class ScopeRulesTest {
     }
 
     @Test
+    void onlyAFacilityWideGrantCoversTheEntireFacility() {
+        ScopedResource configuration = ScopedResource.entireFacility("WH1");
+        for (ScopeGrant narrow : new ScopeGrant[] { new ScopeGrant("WH1", "Z1", null), new ScopeGrant("WH1", null, "OWNER-1"),
+                ScopeGrant.facility("WH2") }) {
+            assertThat(policy(narrow).decide(new PolicyRequest(person(), "warehouse", configuration, "configure"))
+                    .allowed()).as(narrow.toString()).isFalse();
+        }
+        for (ScopeGrant wide : new ScopeGrant[] { ScopeGrant.facility("WH1"), ScopeGrant.facility(ScopeGrant.ALL) }) {
+            assertThat(policy(wide).decide(new PolicyRequest(person(), "warehouse", configuration, "configure"))
+                    .allowed()).as(wide.toString()).isTrue();
+        }
+    }
+
+    @Test
     void anOwnerGrantNarrowsByOwner() {
         ScopePolicy policy = policy(new ScopeGrant("WH1", null, "OWNER-1"));
         assertThat(policy.decide(new PolicyRequest(person(), "stock", new ScopedResource("WH1", null, "OWNER-1"),

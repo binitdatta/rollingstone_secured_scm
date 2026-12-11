@@ -6,6 +6,7 @@ import java.text.ParseException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -40,6 +41,7 @@ import com.rollingstone.security.token.TrustedIssuer;
 import com.rollingstone.security.token.TrustedIssuerRegistry;
 import com.rollingstone.tenant.TenantKey;
 import com.rollingstone.tenantservice.TenantServiceProperties;
+import com.rollingstone.tenantservice.access.AccessServiceClient;
 import com.rollingstone.tenantservice.domain.ProvisioningRun;
 import com.rollingstone.tenantservice.domain.ProvisioningStep;
 import com.rollingstone.tenantservice.domain.Tenant;
@@ -87,7 +89,9 @@ public class TenantProvisioner {
         /** Nothing to do: the same request had already completed. */
         ALREADY_PROVISIONED,
         /** The tenant is active, but a later step failed; repeating the request resumes it. */
-        RESUMABLE
+        RESUMABLE,
+        /** The tenant had completed; steps added to provisioning since then have now run (an upgrade). */
+        UPDATED
     }
 
     /** @param administrator set only by the request that set the temporary password */
@@ -108,11 +112,16 @@ public class TenantProvisioner {
     private final JsonMapper json;
     private final Clock clock;
     private final TenantServiceProperties properties;
+    private final AccessServiceClient access;
+
+    static final String BOOTSTRAP_SCOPE = "access.bootstrap";
 
     public TenantProvisioner(TenantStore tenants, ProvisioningStore runs, KeycloakAdminClient keycloak,
             WorkloadTokens tokens, RealmTemplate realms, DomainEvents events, OutboxRelay relay,
             TrustedIssuerRegistry registry, AuditRecorder audit, AuditEventFactory auditEvents,
-            PlatformTransactionManager transactions, JsonMapper json, Clock clock, TenantServiceProperties properties) {
+            PlatformTransactionManager transactions, JsonMapper json, Clock clock, TenantServiceProperties properties,
+            AccessServiceClient access) {
+        this.access = access;
         this.tenants = tenants;
         this.runs = runs;
         this.keycloak = keycloak;
@@ -143,8 +152,16 @@ public class TenantProvisioner {
         catch (DuplicateKeyException concurrent) {
             throw TenantProblems.inProgress();
         }
+        boolean upgrade = false;
         if (run.status() == ProvisioningRun.Status.COMPLETED) {
-            return new Result(Outcome.ALREADY_PROVISIONED, tenants.find(tenant).orElseThrow(), run, null);
+            if (Arrays.stream(ProvisioningStep.values()).allMatch(run::isDone)) {
+                return new Result(Outcome.ALREADY_PROVISIONED, tenants.find(tenant).orElseThrow(), run, null);
+            }
+            // Completed before a step was added (e.g. ADMINISTRATOR_SCOPE): run the new steps only.
+            if (!runs.reopen(tenant, run.runId(), clock.instant())) {
+                throw TenantProblems.inProgress();
+            }
+            upgrade = true;
         }
         String owner = UUID.randomUUID().toString();
         Instant now = clock.instant();
@@ -152,7 +169,9 @@ public class TenantProvisioner {
             throw TenantProblems.inProgress();
         }
         try {
-            return execute(tenant, run);
+            Result result = execute(tenant, run);
+            return upgrade && result.outcome() == Outcome.COMPLETED
+                    ? new Result(Outcome.UPDATED, result.tenant(), result.run(), null) : result;
         }
         finally {
             runs.release(tenant, run.runId(), owner);
@@ -275,6 +294,7 @@ public class TenantProvisioner {
             }
             case ACTIVATE -> activate(current, run);
             case WORKLOAD_ACCESS -> workloadAccess(current);
+            case ADMINISTRATOR_SCOPE -> administratorScope(current, tenant);
         };
     }
 
@@ -393,8 +413,31 @@ public class TenantProvisioner {
         catch (ParseException ex) {
             throw new ProvisioningFailure("The realm issued a malformed workload token");
         }
-        return "workload token issued to " + clientId + " (private_key_jwt through this service's JWKS URL); baseline "
-                + "facility configuration is added with the facility service";
+        return "workload token issued to " + clientId + " (private_key_jwt through this service's JWKS URL)";
+    }
+
+    /**
+     * The first administrator gets scope ALL through the access service, once (ADR-0006 §4). A realm created from an
+     * older template first gets the template's access.bootstrap client scope for this service's workload client:
+     * automation from the template, never by hand (DEV-12).
+     */
+    private String administratorScope(Tenant tenant, TenantKey key) {
+        String realm = tenant.realm();
+        String clientId = properties.getWorkloadClientId();
+        String detail = "";
+        String clientUuid = keycloak.clientUuid(realm, clientId)
+                .orElseThrow(() -> new ProvisioningFailure("Realm " + realm + " has no " + clientId));
+        if (!keycloak.defaultClientScopes(realm, clientUuid).contains(BOOTSTRAP_SCOPE)) {
+            String scopeId = keycloak.ensureClientScope(realm, realms.clientScope(key, BOOTSTRAP_SCOPE));
+            keycloak.addDefaultClientScope(realm, clientUuid, scopeId);
+            detail = "client scope " + BOOTSTRAP_SCOPE + " added from template version " + realms.templateVersion() + "; ";
+        }
+        String userId = keycloak.userId(realm, properties.getAdministratorUsername()).orElseThrow(
+                () -> new ProvisioningFailure("The first administrator is missing from " + realm));
+        String token = tokens.clientCredentials(tenant.issuer() + "/protocol/openid-connect/token", clientId)
+                .getTokenValue();
+        String result = access.bootstrapAdministrator(token, userId);
+        return detail + "first administrator's scope ALL: " + result + " by rollingstone-access-service";
     }
 
     /** The full-state event payload (WMS §17 revision R6). */

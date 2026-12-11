@@ -22,6 +22,12 @@ public class TenantServiceProperties {
     /** This service's workload client in every tenant realm (DEV-12). */
     private String workloadClientId = "rollingstone-tenant-service-client";
 
+    /**
+     * Base URL of rollingstone-access-service, which provisioning asks to give the first administrator scope ALL
+     * (ADR-0006 §4). Its port plan is in README "Local ports".
+     */
+    private String accessUrl = "http://localhost:8094";
+
     /** Username of a tenant's first administrator. */
     private String administratorUsername = "administrator";
 
@@ -85,6 +91,14 @@ public class TenantServiceProperties {
 
     public void setLease(Duration lease) {
         this.lease = lease;
+    }
+
+    public String getAccessUrl() {
+        return accessUrl;
+    }
+
+    public void setAccessUrl(String accessUrl) {
+        this.accessUrl = accessUrl;
     }
 
     public Duration getKeycloakTimeout() {

@@ -1,0 +1,54 @@
+# rollingstone-facility-service. Secrets and endpoints come from the environment (FEDRAMP §9): locally from the file
+# written by infra/local/native/setup.sh; in production from the secret manager with workload identity.
+# Implements: docs/plan/PHASE-3A-SAAS-FOUNDATION.md §3.3; ADR-0006; DEV-02 control 4, DEV-03, DEV-13; FEDRAMP §9
+spring:
+  application:
+    name: rollingstone-facility-service
+  datasource:
+    # Runtime user: DML on rollingstone_facility only (DEV-02 control 4). TLS is required by the server.
+    url: ${ROLLINGSTONE_FACILITY_DB_URL}
+    username: ${ROLLINGSTONE_FACILITY_DB_USERNAME}
+    password: ${ROLLINGSTONE_FACILITY_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      # JDBC batches (bulk location generation and its events) travel as multi-row inserts, not one round trip each.
+      data-source-properties:
+        rewriteBatchedStatements: true
+  flyway:
+    url: ${ROLLINGSTONE_FACILITY_DB_URL}
+    user: ${ROLLINGSTONE_FACILITY_MIGRATION_USERNAME}
+    password: ${ROLLINGSTONE_FACILITY_MIGRATION_PASSWORD}
+    locations: classpath:db/migration
+  rabbitmq:
+    host: ${ROLLINGSTONE_RABBITMQ_HOST:localhost}
+    port: ${ROLLINGSTONE_RABBITMQ_PORT:5672}
+    username: ${ROLLINGSTONE_RABBITMQ_USERNAME:rollingstone-facility-service}
+    password: ${ROLLINGSTONE_RABBITMQ_PASSWORD}
+    virtual-host: rollingstone
+
+# Local port plan in README.md "Local ports".
+server:
+  port: ${ROLLINGSTONE_FACILITY_PORT:8096}
+management:
+  server:
+    port: ${ROLLINGSTONE_FACILITY_MANAGEMENT_PORT:8097}
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+rollingstone:
+  security:
+    service-name: rollingstone-facility-service
+    audience: rollingstone-facility-service
+    policy-version: facility-v1
+    # Tenant issuers are <keycloak-url>/realms/rollingstone-<tenant>, trusted while the tenant is active (DEV-03).
+    keycloak-url: ${ROLLINGSTONE_KEYCLOAK_URL}
+  messaging:
+    context: facility
+    # This service's queues are rollingstone.<source>.events.facility: today the access events that feed its scope
+    # projection (ADR-0006 §3). Declared in infra/rabbitmq/definitions.json.tmpl, never by the service.
+    consumer:
+      name: facility
+    tenant-registry:
+      enabled: true

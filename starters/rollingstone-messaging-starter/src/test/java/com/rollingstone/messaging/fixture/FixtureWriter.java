@@ -31,4 +31,11 @@ public class FixtureWriter {
         return transaction.execute(status -> events.append(tenant, type, "WH-1", "Fixture", aggregateId, version, null,
                 Map.of("name", name)));
     }
+
+    /** Several aggregates' events in one transaction, through the batch path. */
+    public java.util.List<EventEnvelope> writeAll(TenantKey tenant, String type, java.util.List<String> aggregateIds,
+            String name) {
+        return transaction.execute(status -> events.appendAll(tenant, type, "Fixture", null, aggregateIds.stream()
+                .map(id -> new DomainEvents.Change("WH-1", id, 1, Map.of("name", name))).toList()));
+    }
 }

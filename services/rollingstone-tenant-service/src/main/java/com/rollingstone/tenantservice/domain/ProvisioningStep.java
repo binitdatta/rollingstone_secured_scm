@@ -17,11 +17,14 @@ public enum ProvisioningStep {
     CREATE_ADMINISTRATOR,
     /** Mark the tenant active and publish TenantActivated; done when this service's own allowlist trusts the issuer. */
     ACTIVATE,
+    /** This service obtains a workload token in the new realm (DEV-12), which the next step uses. */
+    WORKLOAD_ACCESS,
     /**
-     * This service obtains a workload token in the new realm (DEV-12), which later steps use to configure the tenant
-     * through other services' APIs. Baseline facility configuration is added with the facility service (section 5).
+     * The first administrator gets scope ALL through rollingstone-access-service (ADR-0006 §4), once: roles never imply
+     * scope, and nobody sets their own. A realm created from template version 2 first gets the template's
+     * access.bootstrap client scope for this service's workload client.
      */
-    WORKLOAD_ACCESS;
+    ADMINISTRATOR_SCOPE;
 
     public boolean beforeActivation() {
         return ordinal() < ACTIVATE.ordinal();

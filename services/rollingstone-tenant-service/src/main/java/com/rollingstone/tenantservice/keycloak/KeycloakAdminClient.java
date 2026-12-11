@@ -136,6 +136,46 @@ public class KeycloakAdminClient {
                 "[" + found.body() + "]"), 204, "Grant role");
     }
 
+    /** The internal ID of a client, by its client ID. */
+    public Optional<String> clientUuid(String realm, String clientId) {
+        HttpResponse<String> response = admin("GET", "/admin/realms/" + path(realm) + "/clients?clientId="
+                + URLEncoder.encode(clientId, StandardCharsets.UTF_8), null);
+        require(response, 200, "Find client");
+        JsonNode clients = json.readTree(response.body());
+        return clients.isArray() && !clients.isEmpty() ? Optional.of(clients.get(0).get("id").asString()) : Optional.empty();
+    }
+
+    /** Names of a client's default client scopes. */
+    public List<String> defaultClientScopes(String realm, String clientUuid) {
+        HttpResponse<String> response = admin("GET", "/admin/realms/" + path(realm) + "/clients/" + path(clientUuid)
+                + "/default-client-scopes", null);
+        require(response, 200, "Read default client scopes");
+        return json.readTree(response.body()).valueStream().map(scope -> scope.path("name").asString()).toList();
+    }
+
+    /** The ID of a realm's client scope with this name, creating it from {@code representation} if it is missing. */
+    public String ensureClientScope(String realm, JsonNode representation) {
+        String name = representation.path("name").asString();
+        HttpResponse<String> response = admin("GET", "/admin/realms/" + path(realm) + "/client-scopes", null);
+        require(response, 200, "List client scopes");
+        for (JsonNode scope : json.readTree(response.body())) {
+            if (name.equals(scope.path("name").asString())) {
+                return scope.path("id").asString();
+            }
+        }
+        HttpResponse<String> created = admin("POST", "/admin/realms/" + path(realm) + "/client-scopes",
+                json.writeValueAsString(representation));
+        require(created, 201, "Create client scope");
+        String location = created.headers().firstValue("Location").orElseThrow(
+                () -> new KeycloakException("Create client scope (no Location)", created.statusCode()));
+        return location.substring(location.lastIndexOf('/') + 1);
+    }
+
+    public void addDefaultClientScope(String realm, String clientUuid, String scopeId) {
+        require(admin("PUT", "/admin/realms/" + path(realm) + "/clients/" + path(clientUuid) + "/default-client-scopes/"
+                + path(scopeId), null), 204, "Add default client scope");
+    }
+
     /** An unauthenticated GET of a public document (discovery, JWKS) on the configured Keycloak only. */
     public JsonNode publicDocument(String url) {
         if (!url.startsWith(keycloakUrl + "/realms/")) {

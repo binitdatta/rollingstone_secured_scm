@@ -27,6 +27,7 @@
     <module>services/rollingstone-inventory-service</module>
     <module>services/rollingstone-tenant-service</module>
     <module>services/rollingstone-access-service</module>
+    <module>services/rollingstone-facility-service</module>
   </modules>
 
   <build>

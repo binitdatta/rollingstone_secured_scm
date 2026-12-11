@@ -27,10 +27,12 @@ PORT = 4200
 REDIRECT_URI = f"http://localhost:{PORT}/callback"
 LOGIN_TIMEOUT_SECONDS = 300
 TENANT_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# The name in messages; facility_api.py reuses sign_in, request and fail under its own name.
+PROGRAM = "access-api"
 
 
 def fail(message):
-    print(f"access-api: {message}", file=sys.stderr)
+    print(f"{PROGRAM}: {message}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -78,7 +80,7 @@ def sign_in(tenant):
     authorize = realm + "/auth?" + urllib.parse.urlencode({
         "client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "redirect_uri": REDIRECT_URI,
         "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})
-    print(f"access-api: sign in as the administrator of {tenant} in your browser. If it does not open, visit:",
+    print(f"{PROGRAM}: sign in to {tenant} in your browser. If it does not open, visit:",
           file=sys.stderr)
     print(f"  {authorize}", file=sys.stderr)
     webbrowser.open(authorize)
@@ -98,7 +100,7 @@ def sign_in(tenant):
     payload = token.split(".")[1]
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     roles = claims.get("realm_access", {}).get("roles", [])
-    print(f"access-api: signed in as {claims.get('preferred_username')} (tenant {claims.get('tenant')}, roles {roles})",
+    print(f"{PROGRAM}: signed in as {claims.get('preferred_username')} (tenant {claims.get('tenant')}, roles {roles})",
           file=sys.stderr)
     return token
 

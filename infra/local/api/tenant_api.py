@@ -159,8 +159,11 @@ def provision(key, name):
     status, _, result = request("POST", TENANT_API, token, body, headers={"Idempotency-Key": str(uuid.uuid4())})
     if status not in (200, 201, 202):
         show_problem(status, result)
-    print({201: "Provisioned.", 200: "Already provisioned: nothing changed.",
-           202: "Active, but a later step failed: run the same command again to resume."}[status])
+    if result.get("outcome") == "UPDATED":
+        print("Updated: the provisioning steps added since this tenant was provisioned have run.")
+    else:
+        print({201: "Provisioned.", 200: "Already provisioned: nothing changed.",
+               202: "Active, but a later step failed: run the same command again to resume."}[status])
     show_tenant(result.get("tenant", {}))
     administrator = result.get("administrator")
     if administrator:

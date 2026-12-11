@@ -52,6 +52,15 @@ public class PolicyChecks {
     }
 
     /**
+     * For {@code @PreAuthorize}: the caller's scope covers the whole facility (a grant on it, or ALL, with no zone and
+     * no owner), as configuring it needs. Otherwise the denial is audited and the answer is 404 (ADR-0006 §4).
+     */
+    public boolean entireFacility(String warehouseId) {
+        requireInScope("warehouse", warehouseId, ScopedResource.entireFacility(warehouseId), "configure");
+        return true;
+    }
+
+    /**
      * Requires the caller's scope to cover the resource; otherwise audits the denial and throws a 404.
      *
      * @param resourceType e.g. {@code location}

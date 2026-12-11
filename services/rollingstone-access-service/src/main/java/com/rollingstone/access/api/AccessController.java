@@ -22,6 +22,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.rollingstone.access.api.AccessDtos.AccessView;
+import com.rollingstone.access.api.AccessDtos.BootstrapRequest;
+import com.rollingstone.access.api.AccessDtos.BootstrapView;
 import com.rollingstone.access.api.AccessDtos.HistoryView;
 import com.rollingstone.access.api.AccessDtos.RoleView;
 import com.rollingstone.access.api.AccessDtos.ScopesRequest;
@@ -50,6 +52,14 @@ public class AccessController {
     /** A person (never a workload or an agent) holding the tenant administrator role, in a tenant realm. */
     static final String TENANT_ADMINISTRATOR = "hasRole('tenant-administrator') and principal.tenantKey() != null"
             + " and principal.actorType() == T(com.rollingstone.security.token.ActorType).HUMAN";
+
+    /**
+     * Provisioning only: the tenant service's workload client in the tenant's own realm, with {@code access.bootstrap}.
+     * No person, and no other workload, can call it.
+     */
+    static final String TENANT_PROVISIONING = "hasAuthority('SCOPE_access.bootstrap') and principal.tenantKey() != null"
+            + " and principal.actorType() == T(com.rollingstone.security.token.ActorType).SERVICE"
+            + " and principal.clientId() == 'rollingstone-tenant-service-client'";
 
     /** Keycloak user IDs. */
     private static final Pattern USER_ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -131,6 +141,15 @@ public class AccessController {
     public ResponseEntity<AccessView> disable(@AuthenticationPrincipal RollingstonePrincipal principal,
             @PathVariable String userId, @RequestHeader(name = "If-Match", required = false) String ifMatch) {
         return view(administration.disable(tenant(principal), userId(userId), ifMatch, principal.subject()));
+    }
+
+    /** Provisioning gives the tenant's first administrator scope ALL, once (ADR-0006 §4; Phase 3a §3.1 step 6). */
+    @PostMapping("/bootstrap/administrator-scope")
+    @PreAuthorize(TENANT_PROVISIONING)
+    public BootstrapView bootstrapAdministrator(@AuthenticationPrincipal RollingstonePrincipal principal,
+            @Valid @RequestBody BootstrapRequest request) {
+        return new BootstrapView(administration.bootstrapAdministrator(tenant(principal), request.userId(),
+                principal.clientId()).name());
     }
 
     /** Keycloak failed: 502, and nothing was recorded (the transaction rolled back; the FAILURE was audited). */

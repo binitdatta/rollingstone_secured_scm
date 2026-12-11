@@ -253,8 +253,8 @@ class KeycloakRealmIT {
         JWTClaimsSet claims = claims(response.accessToken());
         assertThat(claims.getStringClaim("tenant")).isEqualTo("tenant-b");
         assertThat(claims.getStringClaim("actor_type")).isEqualTo("service");
-        assertThat(claims.getAudience()).contains("rollingstone-facility-service");
-        assertThat(claims.getStringClaim("scope").split(" ")).contains("facility.configure");
+        assertThat(claims.getAudience()).containsExactly("rollingstone-access-service");
+        assertThat(claims.getStringClaim("scope").split(" ")).contains("access.bootstrap");
 
         // Signed with another service's key under the tenant service's key ID: not in the published set, refused.
         RollingstoneKeycloak.Workload forged = new RollingstoneKeycloak.Workload("rollingstone-tenant-service-client",
@@ -322,7 +322,7 @@ class KeycloakRealmIT {
         assertThat(claims(response.accessToken()).getAudience()).contains("rollingstone-tenant-service",
                 "rollingstone-access-service", "rollingstone-facility-service", "rollingstone-masterdata-service",
                 INVENTORY);
-        assertThat(claims(response.accessToken()).getStringClaim("scope")).doesNotContain("facility.configure");
+        assertThat(claims(response.accessToken()).getStringClaim("scope")).doesNotContain("access.bootstrap");
         KeycloakAdmin admin = KeycloakAdmin.bootstrapAdmin();
         for (String role : List.of("master-data-maintainer", "master-data-approver")) {
             assertThat(admin.send("GET", "/admin/realms/rollingstone-tenant-b/roles/" + role, null).statusCode())

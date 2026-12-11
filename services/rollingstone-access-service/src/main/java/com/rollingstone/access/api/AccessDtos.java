@@ -66,6 +66,13 @@ public final class AccessDtos {
         }
     }
 
+    public record BootstrapRequest(@NotNull @Pattern(regexp = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+            String userId) {
+    }
+
+    public record BootstrapView(String result) {
+    }
+
     public record HistoryView(long version, String status, List<Scope> scopes, String change, String changedBy,
             Instant changedAt) {
 

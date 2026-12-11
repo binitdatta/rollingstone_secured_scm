@@ -56,6 +56,16 @@ public class RealmTemplate {
         this.templateVersion = version.find() ? version.group(1) : "unknown";
     }
 
+    /** One client scope of the rendered template, by name: for bringing an older realm up to this template. */
+    public JsonNode clientScope(TenantKey tenant, String name) {
+        for (JsonNode scope : json.readTree(render(tenant, "template")).path("clientScopes")) {
+            if (name.equals(scope.path("name").asString())) {
+                return scope;
+            }
+        }
+        throw new IllegalStateException("The realm template has no client scope " + name);
+    }
+
     /** The realm JSON for {@code tenant}, marked with {@code runId}. */
     public String render(TenantKey tenant, String runId) {
         RealmRenderer.Rendered rendered = RealmRenderer.render(template, tenant.value(), settings.getWebRedirectUris(),

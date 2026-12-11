@@ -123,7 +123,7 @@ class RealmRendererTest {
         assertThat(tenant.get("attributes").get("jwks.url").asString()).isEqualTo("http://localhost:8093/actuator/jwks");
         assertThat(tenant.get("attributes").has("jwks.string")).isFalse();
         assertThat(tenant.get("fullScopeAllowed").asBoolean()).isFalse();
-        assertThat(tenant.get("defaultClientScopes").toString()).contains("facility.configure", "rollingstone-tenant");
+        assertThat(tenant.get("defaultClientScopes").toString()).contains("access.bootstrap", "rollingstone-tenant");
 
         JsonNode access = client(realm, "rollingstone-access-service-client");
         assertThat(access.get("attributes").get("jwks.url").asString()).isEqualTo("http://localhost:8095/actuator/jwks");
@@ -143,7 +143,7 @@ class RealmRendererTest {
     @Test
     void addsTheMasterDataRolesAndTheNewServiceAudiences() throws Exception {
         JsonNode realm = render("tenant-b");
-        assertThat(realm.get("attributes").get("rollingstone.template.version").asString()).isEqualTo("2");
+        assertThat(realm.get("attributes").get("rollingstone.template.version").asString()).isEqualTo("3");
         assertThat(realm.get("roles").get("realm").toString()).contains("\"master-data-maintainer\"",
                 "\"master-data-approver\"");
         String web = client(realm, "rollingstone-web").get("defaultClientScopes").toString();

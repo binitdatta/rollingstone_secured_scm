@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -52,13 +53,26 @@ class ProvisioningIT extends TenantServiceITBase {
         assertThat(view.path("issuer").asString()).isEqualTo(RollingstoneKeycloak.issuer(tenant));
         assertThat(view.path("provisioning").path("steps").valueStream().map(step -> step.path("step").asString() + ":"
                 + step.path("status").asString())).containsExactly("RESERVE_KEY:DONE", "CREATE_REALM:DONE",
-                "VERIFY_REALM:DONE", "CREATE_ADMINISTRATOR:DONE", "ACTIVATE:DONE", "WORKLOAD_ACCESS:DONE");
+                "VERIFY_REALM:DONE", "CREATE_ADMINISTRATOR:DONE", "ACTIVATE:DONE", "WORKLOAD_ACCESS:DONE",
+                "ADMINISTRATOR_SCOPE:DONE");
+
+        // The first administrator got scope ALL from the access service, asked with this service's workload token
+        // in the new realm, carrying access.bootstrap and the access service's audience (ADR-0006 §4; DEV-12).
+        List<StubAccessService.Call> calls = ACCESS.callsFor(administratorId(tenant));
+        assertThat(calls).hasSize(1);
+        JsonNode claims = calls.get(0).claims();
+        assertThat(claims.path("iss").asString()).isEqualTo(RollingstoneKeycloak.issuer(tenant));
+        assertThat(claims.path("tenant").asString()).isEqualTo(tenant);
+        assertThat(claims.path("azp").asString()).isEqualTo("rollingstone-tenant-service-client");
+        assertThat(claims.path("actor_type").asString()).isEqualTo("service");
+        assertThat(claims.path("scope").asString().split(" ")).contains("access.bootstrap");
+        assertThat(claims.path("aud").toString()).contains("rollingstone-access-service");
 
         // The realm exists, rendered from the template, marked with the attempt that created it.
         JsonNode realm = admin.json(admin.send("GET", "/admin/realms/rollingstone-" + tenant, null));
         assertThat(realm.path("attributes").path(RealmTemplate.PROVISIONING_RUN).asString())
                 .isEqualTo(view.path("provisioning").path("runId").asString());
-        assertThat(realm.path("attributes").path(RealmTemplate.TEMPLATE_VERSION).asString()).isEqualTo("2");
+        assertThat(realm.path("attributes").path(RealmTemplate.TEMPLATE_VERSION).asString()).isEqualTo("3");
 
         // The first administrator: tenant administrator, temporary password, passkey and new password required.
         JsonNode administrator = body.path("administrator");
@@ -144,6 +158,62 @@ class ProvisioningIT extends TenantServiceITBase {
         assertThat(json(refused).path("detail").asString()).contains("No realm had been created");
         assertThat(realmStatus(tenant)).as("the foreign realm is still there").isEqualTo(200);
         admin.send("DELETE", "/admin/realms/rollingstone-" + tenant, null);
+    }
+
+    @Test
+    void aTenantProvisionedBeforeTheAdministratorScopeStepGetsItWhenTheRequestIsRepeated() {
+        String tenant = newTenantKey();
+        provisioned(tenant);
+        String realm = "/admin/realms/rollingstone-" + tenant;
+        // As a template version 2 realm: no access.bootstrap scope, and a run completed without the step.
+        String client = admin.json(admin.send("GET", realm + "/clients?clientId=rollingstone-tenant-service-client", null))
+                .get(0).get("id").asString();
+        String scope = admin.json(admin.send("GET", realm + "/client-scopes", null)).valueStream()
+                .filter(s -> s.get("name").asString().equals("access.bootstrap")).findFirst().orElseThrow()
+                .get("id").asString();
+        admin.require(admin.send("DELETE", realm + "/clients/" + client + "/default-client-scopes/" + scope, null), 204);
+        admin.require(admin.send("DELETE", realm + "/client-scopes/" + scope, null), 204);
+        jdbc.sql("DELETE FROM provisioning_step WHERE tenant_id = ? AND step = 'ADMINISTRATOR_SCOPE'").param(1, tenant)
+                .update();
+
+        HttpResponse<String> repeated = provision(tenant);
+        assertThat(repeated.statusCode()).as(repeated.body()).isEqualTo(200);
+        JsonNode body = json(repeated);
+        assertThat(body.path("outcome").asString()).isEqualTo("UPDATED");
+        assertThat(body.path("administrator").isMissingNode() || body.path("administrator").isNull()).isTrue();
+        JsonNode run = body.path("tenant").path("provisioning");
+        assertThat(run.path("status").asString()).isEqualTo("COMPLETED");
+        assertThat(run.path("attempt").asInt()).isEqualTo(1);
+        assertThat(run.path("steps").valueStream().filter(step -> step.path("step").asString()
+                .equals("ADMINISTRATOR_SCOPE")).findFirst().orElseThrow().path("detail").asString())
+                .contains("client scope access.bootstrap added from template version 3", "UNCHANGED");
+        assertThat(admin.json(admin.send("GET", realm + "/clients/" + client + "/default-client-scopes", null))
+                .valueStream().map(s -> s.get("name").asString())).contains("access.bootstrap");
+        assertThat(ACCESS.callsFor(administratorId(tenant))).hasSize(2);
+
+        HttpResponse<String> again = provision(tenant);
+        assertThat(again.statusCode()).isEqualTo(200);
+        assertThat(json(again).path("outcome").asString()).isEqualTo("ALREADY_PROVISIONED");
+    }
+
+    @Test
+    void anUnreachableAccessServiceLeavesTheTenantActiveAndResumable() {
+        String tenant = newTenantKey();
+        ACCESS.answerWith(503);
+        HttpResponse<String> partial;
+        try {
+            partial = provision(tenant);
+        }
+        finally {
+            ACCESS.answerWith(200);
+        }
+        assertThat(partial.statusCode()).as(partial.body()).isEqualTo(202);
+        JsonNode body = json(partial);
+        com.rollingstone.test.logscan.LogLeakScanner.registerSecret(
+                body.path("administrator").path("temporaryPassword").asString());
+        assertThat(body.path("tenant").path("status").asString()).isEqualTo("ACTIVE");
+        assertThat(provision(tenant).statusCode()).isEqualTo(201);
+        assertThat(ACCESS.callsFor(administratorId(tenant))).hasSize(2);
     }
 
     @Test

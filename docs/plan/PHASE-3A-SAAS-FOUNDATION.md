@@ -103,6 +103,8 @@ All are free on your Mac today (checked 2026-12-10).
 
   The **replay command** moves to section 3, with its first real use: the issuer allowlist read from the tenant
   stream (§2.2).
+- **Section 5 addition:** `DomainEvents.appendAll` writes many events of one type as JDBC batches, in the business
+  transaction, for bulk changes such as location generation.
 - Exchanges, streams and queues follow ADR-0005: `rollingstone.<context>.events`, routing key `<tenant>.<EventType>`. RabbitMQ has no log compaction, so reference-data streams (tenant, access, facility, master data) keep unlimited retention, or the owner offers a snapshot API (decided with D1). Every new user, queue and permission goes into `infra/rabbitmq/definitions.json.tmpl` with a permissions test.
 
 ### 2.2 Issuer allowlist from the tenant registry (DEV-03)
@@ -153,6 +155,10 @@ All are free on your Mac today (checked 2026-12-10).
       checking service (sections 5–7). The projection, its handler and the consumer are proven by the starter's
       `PolicyIT`.
     - **The access service reads its own tables** (`AuthoritativeScopes`) instead of a projection of its own events.
+- **Section 5 additions (2026-12-11):**
+  - **`@policy.entireFacility(id)`** for configuring a facility as a whole. Only a grant on that facility (or `ALL`)
+    with no zone and no owner covers it, so a zone supervisor can read the warehouse but not reconfigure it.
+  - **The policy version is `rollingstone-policy-2`.**
 
 ### 2.4 Keycloak: template, platform realm and provisioner
 - **Realm template** additions:
@@ -171,6 +177,8 @@ All are free on your Mac today (checked 2026-12-10).
     - scope `facility.configure`;
     - workload clients for the tenant and access services, by JWKS URL;
     - the access service account with `view-users` and `manage-users`, scoped to exactly those.
+  - **Template version 3 (section 5):** the scope `access.bootstrap` replaces `facility.configure`. It is a default
+    scope of `rollingstone-tenant-service-client` only, and its audience is the access service (see §3.1 step 7).
   - **The platform realm and the provisioner.** `setup.sh platform` imports the realm and creates the provisioner,
     with `create-realm` only and no default roles.
   - **The security starter** loads a service's key once and publishes the public half at `/actuator/jwks` on the
@@ -215,7 +223,8 @@ Every service gets:
   3. verify discovery and keys;
   4. create the first tenant administrator (temporary password returned once, never stored or logged);
   5. register the issuer: publish `TenantActivated`;
-  6. apply baseline facility configuration through the facility service's API, using the tenant service's workload token in the new realm.
+  6. verify the tenant service's workload token in the new realm;
+  7. give the first tenant administrator scope `ALL` through the access service (section 5; see "Built" below).
 - **Tenant API:** `GET /v1/tenant` for the portal: name, tier, feature flags.
 - **Script:** `infra/local/api/tenant-api.sh` provisions, shows status and suspends.
 - **Built (section 3, 2026-12-10):** port 8092, actuator and `/actuator/jwks` on 8093.
@@ -233,8 +242,16 @@ Every service gets:
     issuer.
   - **Changes from the plan text above:**
     - **Step 6 is `WORKLOAD_ACCESS`.** It obtains the tenant service's own workload token in the new realm and checks
-      its issuer and `tenant` claim. Baseline facility configuration needs the facility service, so it joins this
-      step in section 5.
+      its issuer and `tenant` claim.
+    - **Step 7 is `ADMINISTRATOR_SCOPE` (section 5), instead of baseline facility configuration.** Under ADR-0006 a
+      new tenant's administrator has no scope, so nobody could create its first warehouse. The step adds the
+      `access.bootstrap` scope to the tenant service's client from the template (version 3). Then it calls the access
+      service's `POST /v1/access/bootstrap/administrator-scope` with its workload token, and the first administrator
+      gets `ALL`. The endpoint accepts only that client with that scope, acts only on a holder of
+      `tenant-administrator`, and only while they have no scope record; otherwise it changes nothing. It is audited.
+      There is no facility layout to apply by default: tenants create their own.
+    - **Upgrading a provisioned tenant:** repeating the provision request for a tenant provisioned before a step
+      existed runs only the new steps. The answer is 200 with outcome `UPDATED`.
     - **No re-issue endpoint for the administrator's credential.** A lost temporary password is reset by an
       operator in Keycloak, until the access service (section 4) covers it.
     - **Suspension does not disable the realm.** Every service stops trusting the issuer; the realm and its sessions
@@ -297,6 +314,40 @@ Every service gets:
 - **Rules:** codes unique per tenant and warehouse; locations are never deleted, only made inactive; facility-scoped reads through the policy starter.
 - **Events:** `WarehouseChanged`, `LocationChanged`.
 - **Deferred:** versioned facility rules with effective dates and approval (WMS §04 "Configuration") arrive with their first consumer, putaway in Phase 4. Validation "against open work" needs open work to exist.
+- **Built (section 5, 2026-12-11):** port 8096, actuator on 8097.
+  - **API `/v1/facility`:**
+    - warehouses: list, get, create, update;
+    - buildings and zones: add and update. They change through the warehouse aggregate, so they use its ETag;
+    - locations: list (paged by code), get, create, update, block and unblock with a reason, and `generate`.
+    - Every change to an existing resource needs If-Match: 428 without it, 412 when it is stale. Locations have no
+      `DELETE` (405): they are made `INACTIVE`.
+  - **Authorization** (ADR-0006):
+    - roles: reading needs a person of the tenant; configuring needs `tenant-administrator`; blocking also allows
+      `inventory-controller`, `inbound-supervisor` and `outbound-supervisor`. Workloads are refused (403): services
+      read facility data from events;
+    - scope: warehouses and locations outside it answer 404. Lists are filtered in SQL. Location reads and changes
+      check the location's zone, and configuring a warehouse needs `@policy.entireFacility`.
+  - **Bulk generation:** aisles × bays × levels, each a numeric range (optionally zero-padded) or a list of values.
+    The code pattern holds `{aisle}`, `{bay}`, `{level}` and optionally `{zone}`. The pick sequence can be
+    serpentine. At most 20,000 locations per request.
+    - The whole expansion is validated before anything is written, and a code that exists already fails the whole
+      request (409). The locations and their `LocationChanged` events are written in one transaction.
+    - It needs an `Idempotency-Key`: the same key and request return the first result (200). The same key with
+      another request gets 422.
+    - **Measured in the tests:** 10,000 locations and their events in 4.3 s (JDBC batches rewritten as multi-row inserts; 41.6 s one row at a time).
+  - **Events:** `WarehouseChanged` (the whole aggregate with buildings and zones) and `LocationChanged` (aggregate
+    `<warehouse>/<code>`), full state, with the warehouse as the envelope's facility.
+  - **Changes from the plan text above:**
+    - **Aisle, bay and level are columns of a location**, not tables. They carry no attributes of their own in
+      WMS §04, and a location's code identifies it.
+    - **Equipment accessibility** is a set: `MANUAL`, `PALLET_JACK`, `FORKLIFT`, `REACH_TRUCK`, `ORDER_PICKER`, `AMR`,
+      `ASRS` and `CONVEYOR`. The temperature class is `AMBIENT`, `CHILLED` or `FROZEN`.
+  - **Known gap, the scope projection starts empty.** A service that joins later sees only access events published
+    after its queue exists, since access events have no replay yet. Locally, re-set scopes after the facility queue
+    is imported. The re-provision step publishes the first administrator's scope again only if they had none.
+    Before production, the access context needs a replay or snapshot (§2.1, D1).
+  - **Local stack:** schema `rollingstone_facility` with `rs_facility_app` and `rs_facility_migrator`; queue
+    `rollingstone.access.events.facility` with its dead-letter queue; the properties file; `facility-api.sh`.
 
 ### 3.4 `rollingstone-masterdata-service` (MAP row 4; WMS §04 "Product master", "Business partners"; FEDRAMP §11 "Orders and suppliers")
 - **Schema `rollingstone_masterdata`:**
@@ -401,3 +452,4 @@ Every service gets:
 | 2026-12-10 | Section 2 built (§2.4): template version 2, platform realm, provisioner, service keys by JWKS URL at `/actuator/jwks`. Changes from the plan text and the Keycloak 26.8/26.2.5 findings are recorded in §2.4. |
 | 2026-12-10 | Section 3 built (§2.2, §3.1): tenant service with provisioning, the issuer allowlist from the tenant stream, platform paths. Changes from the plan text are recorded in §3.1. |
 | 2026-12-11 | Section 4 built (§2.3, §3.2): policy starter and access service; tenant service cross-tenant gate and step key. Changes from the plan text are recorded in §2.3 and §3.2. |
+| 2026-12-11 | Section 5 built (§3.3): facility service. Provisioning step 7 gives the first administrator scope `ALL`, replacing baseline facility configuration (§3.1); template version 3 (§2.4); `@policy.entireFacility` (§2.3); batch event append (§2.1). Known gap: the scope projection of a later service starts empty. |

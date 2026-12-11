@@ -5,8 +5,8 @@
 #
 # Steps (default: all, in this order):
 #   prepare   generate passwords, workload keys and rendered realms (bootstrap.sh; git-ignored files only)
-#   mysql     create the rollingstone_inventory, rollingstone_tenant and rollingstone_access schemas, each with two
-#             least-privilege users
+#   mysql     create the rollingstone_inventory, rollingstone_tenant, rollingstone_access and rollingstone_facility
+#             schemas, each with two least-privilege users
 #             (asks for the admin password)
 #   platform  import the tenant-less rollingstone-platform realm, and create the rollingstone-tenant-provisioner client in
 #             the master realm: private_key_jwt through the tenant service's JWKS URL, realm role create-realm only
@@ -38,6 +38,7 @@
 #   ROLLINGSTONE_INVENTORY_PORT=8090  ROLLINGSTONE_INVENTORY_MANAGEMENT_PORT=8091 (8080 is Keycloak's)
 #   ROLLINGSTONE_TENANT_PORT=8092  ROLLINGSTONE_TENANT_MANAGEMENT_PORT=8093 (the management port serves /actuator/jwks)
 #   ROLLINGSTONE_ACCESS_PORT=8094  ROLLINGSTONE_ACCESS_MANAGEMENT_PORT=8095
+#   ROLLINGSTONE_FACILITY_PORT=8096  ROLLINGSTONE_FACILITY_MANAGEMENT_PORT=8097
 #   ROLLINGSTONE_RABBITMQ_HOST=localhost  ROLLINGSTONE_RABBITMQ_PORT=5672
 #   ROLLINGSTONE_RABBITMQCTL=rabbitmqctl on PATH, else /usr/local/sbin/rabbitmqctl (Homebrew on Intel Macs)
 #
@@ -68,6 +69,8 @@ TENANT_PORT="${ROLLINGSTONE_TENANT_PORT:-8092}"
 TENANT_MANAGEMENT_PORT="${ROLLINGSTONE_TENANT_MANAGEMENT_PORT:-8093}"
 ACCESS_PORT="${ROLLINGSTONE_ACCESS_PORT:-8094}"
 ACCESS_MANAGEMENT_PORT="${ROLLINGSTONE_ACCESS_MANAGEMENT_PORT:-8095}"
+FACILITY_PORT="${ROLLINGSTONE_FACILITY_PORT:-8096}"
+FACILITY_MANAGEMENT_PORT="${ROLLINGSTONE_FACILITY_MANAGEMENT_PORT:-8097}"
 RABBITMQ_HOST="${ROLLINGSTONE_RABBITMQ_HOST:-localhost}"
 RABBITMQ_PORT="${ROLLINGSTONE_RABBITMQ_PORT:-5672}"
 RABBITMQCTL="${ROLLINGSTONE_RABBITMQCTL:-$(command -v rabbitmqctl || echo /usr/local/sbin/rabbitmqctl)}"
@@ -83,14 +86,17 @@ prepare() {
 mysql_step() {
   [ -x "$MYSQL_CLIENT" ] || die "mysql client not found; set ROLLINGSTONE_MYSQL_CLIENT"
   [ -f "$GEN/mysql.env" ] || die "run the prepare step first"
-  local app migrator tenant_app tenant_migrator access_app access_migrator
+  local app migrator tenant_app tenant_migrator access_app access_migrator facility_app facility_migrator
   app=$(generated "$GEN/mysql.env" INVENTORY_APP_PASSWORD)
   migrator=$(generated "$GEN/mysql.env" INVENTORY_MIGRATOR_PASSWORD)
   tenant_app=$(generated "$GEN/mysql.env" TENANT_APP_PASSWORD)
   tenant_migrator=$(generated "$GEN/mysql.env" TENANT_MIGRATOR_PASSWORD)
   access_app=$(generated "$GEN/mysql.env" ACCESS_APP_PASSWORD)
   access_migrator=$(generated "$GEN/mysql.env" ACCESS_MIGRATOR_PASSWORD)
+  facility_app=$(generated "$GEN/mysql.env" FACILITY_APP_PASSWORD)
+  facility_migrator=$(generated "$GEN/mysql.env" FACILITY_MIGRATOR_PASSWORD)
   [ -n "$tenant_app" ] && [ -n "$tenant_migrator" ] && [ -n "$access_app" ] && [ -n "$access_migrator" ] \
+    && [ -n "$facility_app" ] && [ -n "$facility_migrator" ] \
     || die "run the prepare step again: it adds the newer services' passwords"
   echo "mysql: connecting to $MYSQL_HOST:$MYSQL_PORT as $MYSQL_ADMIN over TLS"
   # The shared template without the Keycloak schema (a standalone Keycloak keeps its own database), plus ALTER USER
@@ -103,6 +109,8 @@ mysql_step() {
         -e "s/@@TENANT_MIGRATOR_PASSWORD@@/$tenant_migrator/" \
         -e "s/@@ACCESS_APP_PASSWORD@@/$access_app/" \
         -e "s/@@ACCESS_MIGRATOR_PASSWORD@@/$access_migrator/" \
+        -e "s/@@FACILITY_APP_PASSWORD@@/$facility_app/" \
+        -e "s/@@FACILITY_MIGRATOR_PASSWORD@@/$facility_migrator/" \
         "$LOCAL/mysql/rollingstone-users.sql.tmpl"
     echo "ALTER USER 'rs_inventory_app'@'%' IDENTIFIED BY '$app' REQUIRE SSL;"
     echo "ALTER USER 'rs_inventory_migrator'@'%' IDENTIFIED BY '$migrator' REQUIRE SSL;"
@@ -110,6 +118,8 @@ mysql_step() {
     echo "ALTER USER 'rs_tenant_migrator'@'%' IDENTIFIED BY '$tenant_migrator' REQUIRE SSL;"
     echo "ALTER USER 'rs_access_app'@'%' IDENTIFIED BY '$access_app' REQUIRE SSL;"
     echo "ALTER USER 'rs_access_migrator'@'%' IDENTIFIED BY '$access_migrator' REQUIRE SSL;"
+    echo "ALTER USER 'rs_facility_app'@'%' IDENTIFIED BY '$facility_app' REQUIRE SSL;"
+    echo "ALTER USER 'rs_facility_migrator'@'%' IDENTIFIED BY '$facility_migrator' REQUIRE SSL;"
   } | if [ -n "${ROLLINGSTONE_MYSQL_ADMIN_PASSWORD:-}" ]; then
         MYSQL_PWD="$ROLLINGSTONE_MYSQL_ADMIN_PASSWORD" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_ADMIN" \
           --ssl-mode=REQUIRED
@@ -119,6 +129,7 @@ mysql_step() {
   echo "mysql: schema rollingstone_inventory, users rs_inventory_app (DML) and rs_inventory_migrator (DDL) are ready"
   echo "mysql: schema rollingstone_tenant, users rs_tenant_app (DML) and rs_tenant_migrator (DDL) are ready"
   echo "mysql: schema rollingstone_access, users rs_access_app (DML) and rs_access_migrator (DDL) are ready"
+  echo "mysql: schema rollingstone_facility, users rs_facility_app (DML) and rs_facility_migrator (DDL) are ready"
 }
 
 kcadm_login() {
@@ -229,11 +240,19 @@ PY
       id=$("$KCADM" get users -r "$realm" --config "$KCADM_CONFIG" -q exact=true -q username="$persona.$tenant" \
         --fields id --format csv --noquotes)
       if [ -n "$id" ]; then
-        echo "keycloak: $persona.$tenant already exists in $realm; left as it is"
+        echo "keycloak: $persona.$tenant already exists in $realm; password and status left as they are"
       else
         "$KCADM" create users -r "$realm" --config "$KCADM_CONFIG" -f "$GEN/stand-in-clients/$persona.$tenant.json"
         echo "keycloak: created synthetic user $persona.$tenant in $realm (password in infra/keycloak/.generated/$tenant-users.env)"
       fi
+      # The Admin API ignores realmRoles when it creates a user (only a realm import applies them), so the template's
+      # roles are granted here; granting a role the user holds already changes nothing.
+      roles=$(python3 -I -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1])).get("realmRoles", [])))' \
+        "$GEN/stand-in-clients/$persona.$tenant.json")
+      for role in $roles; do
+        "$KCADM" add-roles -r "$realm" --config "$KCADM_CONFIG" --uusername "$persona.$tenant" --rolename "$role"
+      done
+      [ -z "$roles" ] || echo "keycloak: $persona.$tenant holds its template roles: $roles"
     done
   done
 }
@@ -279,6 +298,7 @@ rabbitmq_imported() {
   audit=$("$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null) || return 1
   grep -qx rollingstone.audit.archive <<< "$audit" || return 1
   queues=$("$RABBITMQCTL" list_queues -p rollingstone name --silent 2>/dev/null) || return 1
+  grep -qx rollingstone.access.events.facility <<< "$queues" || return 1
   for context in $RABBITMQ_CONTEXTS; do
     grep -qx "rollingstone.$context.events.stream" <<< "$queues" || return 1
     permissions=$("$RABBITMQCTL" list_user_permissions "rollingstone-$context-service" --silent 2>/dev/null) || return 1
@@ -301,7 +321,8 @@ rabbitmq_step() {
     sleep 1
   done
   echo "rabbitmq: verified: vhosts rollingstone and rollingstone-audit, the audit archive, and for each of"
-  echo "          $RABBITMQ_CONTEXTS: its event stream and its service user (write to its own exchanges only)"
+  echo "          $RABBITMQ_CONTEXTS: its event stream and its service user (write to its own exchanges only);"
+  echo "          the facility service's queue of access events"
   local users
   users=$("$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}') || users=""
   if grep -qx guest <<< "$users"; then
@@ -348,6 +369,7 @@ ROLLINGSTONE_TENANT_MIGRATION_USERNAME=rs_tenant_migrator
 ROLLINGSTONE_TENANT_MIGRATION_PASSWORD=$(generated "$GEN/mysql.env" TENANT_MIGRATOR_PASSWORD)
 ROLLINGSTONE_KEYCLOAK_URL=$KEYCLOAK_URL
 ROLLINGSTONE_TENANT_SIGNING_KEY=$GEN/keys/services/rollingstone-tenant-service.pem
+ROLLINGSTONE_TENANT_ACCESS_URL=http://localhost:$ACCESS_PORT
 ROLLINGSTONE_TENANT_PORT=$TENANT_PORT
 ROLLINGSTONE_TENANT_MANAGEMENT_PORT=$TENANT_MANAGEMENT_PORT
 ROLLINGSTONE_TENANT_JWKS_URL=http://localhost:$TENANT_MANAGEMENT_PORT/actuator/jwks
@@ -373,9 +395,25 @@ ROLLINGSTONE_RABBITMQ_PORT=$RABBITMQ_PORT
 ROLLINGSTONE_RABBITMQ_USERNAME=rollingstone-access-service
 ROLLINGSTONE_RABBITMQ_PASSWORD=$(generated "$GEN/rabbitmq.env" RABBITMQ_ACCESS_PASSWORD)
 PROPS
-  echo "env: wrote $LOCAL/.env.native and, in $GEN, the properties files of the inventory, tenant and access services"
-  echo "     (inventory :$SERVICE_PORT/:$MANAGEMENT_PORT, tenant :$TENANT_PORT/:$TENANT_MANAGEMENT_PORT,"
-  echo "      access :$ACCESS_PORT/:$ACCESS_MANAGEMENT_PORT; realm key RSA $rsa_key_size)"
+  cat > "$GEN/rollingstone-facility-service.properties" <<PROPS
+# Generated by infra/local/native/setup.sh. Local only; never commit.
+ROLLINGSTONE_FACILITY_DB_URL=jdbc:mysql://$MYSQL_HOST:$MYSQL_PORT/rollingstone_facility?sslMode=REQUIRED&tlsVersions=TLSv1.3,TLSv1.2
+ROLLINGSTONE_FACILITY_DB_USERNAME=rs_facility_app
+ROLLINGSTONE_FACILITY_DB_PASSWORD=$(generated "$GEN/mysql.env" FACILITY_APP_PASSWORD)
+ROLLINGSTONE_FACILITY_MIGRATION_USERNAME=rs_facility_migrator
+ROLLINGSTONE_FACILITY_MIGRATION_PASSWORD=$(generated "$GEN/mysql.env" FACILITY_MIGRATOR_PASSWORD)
+ROLLINGSTONE_KEYCLOAK_URL=$KEYCLOAK_URL
+ROLLINGSTONE_FACILITY_PORT=$FACILITY_PORT
+ROLLINGSTONE_FACILITY_MANAGEMENT_PORT=$FACILITY_MANAGEMENT_PORT
+ROLLINGSTONE_RABBITMQ_HOST=$RABBITMQ_HOST
+ROLLINGSTONE_RABBITMQ_PORT=$RABBITMQ_PORT
+ROLLINGSTONE_RABBITMQ_USERNAME=rollingstone-facility-service
+ROLLINGSTONE_RABBITMQ_PASSWORD=$(generated "$GEN/rabbitmq.env" RABBITMQ_FACILITY_PASSWORD)
+PROPS
+  echo "env: wrote $LOCAL/.env.native and, in $GEN, the properties files of the inventory, tenant, access and"
+  echo "     facility services (inventory :$SERVICE_PORT/:$MANAGEMENT_PORT, tenant :$TENANT_PORT/:$TENANT_MANAGEMENT_PORT,"
+  echo "     access :$ACCESS_PORT/:$ACCESS_MANAGEMENT_PORT, facility :$FACILITY_PORT/:$FACILITY_MANAGEMENT_PORT;"
+  echo "     realm key RSA $rsa_key_size)"
 }
 
 check_step() {
@@ -389,6 +427,9 @@ check_step() {
     "SELECT CURRENT_USER(), @@version, (SELECT VARIABLE_VALUE FROM performance_schema.session_status WHERE VARIABLE_NAME='Ssl_version');"
   MYSQL_PWD="$(generated "$GEN/mysql.env" ACCESS_APP_PASSWORD)" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" \
     -u rs_access_app --ssl-mode=REQUIRED -N -e \
+    "SELECT CURRENT_USER(), @@version, (SELECT VARIABLE_VALUE FROM performance_schema.session_status WHERE VARIABLE_NAME='Ssl_version');"
+  MYSQL_PWD="$(generated "$GEN/mysql.env" FACILITY_APP_PASSWORD)" "$MYSQL_CLIENT" -h "$MYSQL_HOST" -P "$MYSQL_PORT" \
+    -u rs_facility_app --ssl-mode=REQUIRED -N -e \
     "SELECT CURRENT_USER(), @@version, (SELECT VARIABLE_VALUE FROM performance_schema.session_status WHERE VARIABLE_NAME='Ssl_version');"
   for tenant in $TENANTS; do
     if ROLLINGSTONE_KEYCLOAK_URL="$KEYCLOAK_URL" "$LOCAL/native/token.sh" "$tenant" \
