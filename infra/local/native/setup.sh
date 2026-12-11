@@ -168,11 +168,13 @@ keycloak_step() {
   local tenant realm attributes client id
   for tenant in $TENANTS; do
     realm="rollingstone-$tenant"
-    if ! attributes=$("$KCADM" get "realms/$realm" --config "$KCADM_CONFIG" --fields attributes 2>/dev/null); then
+    # The whole representation: kcadm's "--fields attributes" returns an empty map.
+    if ! attributes=$("$KCADM" get "realms/$realm" --config "$KCADM_CONFIG" 2>/dev/null); then
       echo "keycloak: $realm does not exist yet; provision it first: infra/local/api/tenant-api.sh provision $tenant" >&2
       return 1
     fi
-    if ! grep -q '"rollingstone.provisioning-run"' <<< "$attributes"; then
+    if ! python3 -I -c 'import json, sys; sys.exit(0 if (json.load(sys.stdin).get("attributes") or {}).get("rollingstone.provisioning-run") else 1)' \
+        <<< "$attributes"; then
       # Imported by an earlier version of this script: the tenant service never adopts a realm it did not create.
       if [ "${ROLLINGSTONE_REPLACE_REALMS:-0}" = "1" ]; then
         "$KCADM" delete "realms/$realm" --config "$KCADM_CONFIG"
