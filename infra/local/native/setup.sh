@@ -172,7 +172,7 @@ keycloak_step() {
       echo "keycloak: $realm does not exist yet; provision it first: infra/local/api/tenant-api.sh provision $tenant" >&2
       return 1
     fi
-    if ! echo "$attributes" | grep -q '"rollingstone.provisioning-run"'; then
+    if ! grep -q '"rollingstone.provisioning-run"' <<< "$attributes"; then
       # Imported by an earlier version of this script: the tenant service never adopts a realm it did not create.
       if [ "${ROLLINGSTONE_REPLACE_REALMS:-0}" = "1" ]; then
         "$KCADM" delete "realms/$realm" --config "$KCADM_CONFIG"
@@ -239,16 +239,17 @@ platform_step() {
 RABBITMQ_CONTEXTS="inventory tenant access facility masterdata"
 
 # True once the asynchronous import has created the audit archive, every context's stream and every service user's
-# permissions.
+# permissions. Output is captured before it is searched: with pipefail, "rabbitmqctl | grep -q" fails whenever grep
+# stops reading at its first match and rabbitmqctl is cut off mid-write.
 rabbitmq_imported() {
-  local queues context
-  "$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null | grep -qx rollingstone.audit.archive \
-    || return 1
+  local audit queues permissions context
+  audit=$("$RABBITMQCTL" list_queues -p rollingstone-audit name --silent 2>/dev/null) || return 1
+  grep -qx rollingstone.audit.archive <<< "$audit" || return 1
   queues=$("$RABBITMQCTL" list_queues -p rollingstone name --silent 2>/dev/null) || return 1
   for context in $RABBITMQ_CONTEXTS; do
-    echo "$queues" | grep -qx "rollingstone.$context.events.stream" || return 1
-    "$RABBITMQCTL" list_user_permissions "rollingstone-$context-service" --silent 2>/dev/null \
-      | grep -q '^rollingstone[[:space:]]' || return 1
+    grep -qx "rollingstone.$context.events.stream" <<< "$queues" || return 1
+    permissions=$("$RABBITMQCTL" list_user_permissions "rollingstone-$context-service" --silent 2>/dev/null) || return 1
+    grep -q '^rollingstone[[:space:]]' <<< "$permissions" || return 1
   done
 }
 
@@ -268,7 +269,9 @@ rabbitmq_step() {
   done
   echo "rabbitmq: verified: vhosts rollingstone and rollingstone-audit, the audit archive, and for each of"
   echo "          $RABBITMQ_CONTEXTS: its event stream and its service user (write to its own exchanges only)"
-  if "$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}' | grep -qx guest; then
+  local users
+  users=$("$RABBITMQCTL" list_users --silent 2>/dev/null | awk '{print $1}') || users=""
+  if grep -qx guest <<< "$users"; then
     echo "rabbitmq: note: your broker still has the 'guest' user. RabbitMQ allows it from localhost only; Rollingstone"
     echo "          never uses it. Delete it with: $RABBITMQCTL delete_user guest"
   fi
