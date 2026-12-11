@@ -62,6 +62,11 @@ abstract class TenantServiceITBase {
     static final JsonMapper JSON = new JsonMapper();
     static final String AUDIENCE = "rollingstone-tenant-service";
 
+    /** The key ID of the service's workload key, as Keycloak sees it at /actuator/jwks. */
+    static String serviceKeyId() {
+        return RollingstoneKeycloak.serviceKey("tenant").keyId();
+    }
+
     @DynamicPropertySource
     static void environment(DynamicPropertyRegistry registry) throws Exception {
         RollingstoneKeycloak.provisioner();

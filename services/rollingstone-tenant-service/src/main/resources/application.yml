@@ -30,6 +30,12 @@ server:
 management:
   server:
     port: ${ROLLINGSTONE_TENANT_MANAGEMENT_PORT:8093}
+  endpoints:
+    web:
+      exposure:
+        # jwks: Keycloak fetches this service's public workload key here, without a token, for the provisioner and
+        # for rollingstone-tenant-service-client in every tenant realm (D7; DEV-12).
+        include: health,jwks
 
 rollingstone:
   security:
