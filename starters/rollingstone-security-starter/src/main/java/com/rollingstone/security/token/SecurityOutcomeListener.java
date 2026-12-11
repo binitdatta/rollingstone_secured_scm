@@ -21,6 +21,15 @@ public interface SecurityOutcomeListener {
     default void authenticationFailed(HttpServletRequest request, AuthenticationException exception) {
     }
 
+    /**
+     * A validated caller refused by a {@code PrincipalGate}, e.g. a user disabled since the token was issued.
+     *
+     * @param reason the gate's reason code
+     */
+    default void principalRefused(HttpServletRequest request, RollingstoneAuthenticationToken authentication,
+            String reason) {
+    }
+
     default void accessDenied(HttpServletRequest request, Authentication authentication,
             AccessDeniedException exception) {
     }

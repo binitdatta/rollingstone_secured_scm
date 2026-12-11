@@ -41,6 +41,13 @@ public class SecurityAuditListener implements SecurityOutcomeListener {
     }
 
     @Override
+    public void principalRefused(HttpServletRequest request, RollingstoneAuthenticationToken authentication,
+            String reason) {
+        recorder.recordIndependently(events.create(authentication, request, AuditEvent.AUTHENTICATION, "authenticate",
+                resource(request), AuthorizationDecision.DENY, AuditOutcome.DENIED, reason));
+    }
+
+    @Override
     public void accessDenied(HttpServletRequest request, Authentication authentication, AccessDeniedException exception) {
         recorder.recordIndependently(events.create(authentication, request, AuditEvent.AUTHORIZATION, "authorize",
                 resource(request), AuthorizationDecision.DENY, AuditOutcome.DENIED, exception.getClass().getSimpleName()));

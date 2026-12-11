@@ -5,7 +5,7 @@
 set -euo pipefail
 
 for name in INVENTORY_APP_PASSWORD INVENTORY_MIGRATOR_PASSWORD TENANT_APP_PASSWORD TENANT_MIGRATOR_PASSWORD \
-    KEYCLOAK_DB_PASSWORD; do
+    ACCESS_APP_PASSWORD ACCESS_MIGRATOR_PASSWORD KEYCLOAK_DB_PASSWORD; do
   if [ -z "${!name:-}" ]; then
     echo "01-rollingstone.sh: $name is not set; run infra/local/bootstrap.sh" >&2
     exit 1
@@ -17,8 +17,10 @@ sql=${sql//@@INVENTORY_APP_PASSWORD@@/$INVENTORY_APP_PASSWORD}
 sql=${sql//@@INVENTORY_MIGRATOR_PASSWORD@@/$INVENTORY_MIGRATOR_PASSWORD}
 sql=${sql//@@TENANT_APP_PASSWORD@@/$TENANT_APP_PASSWORD}
 sql=${sql//@@TENANT_MIGRATOR_PASSWORD@@/$TENANT_MIGRATOR_PASSWORD}
+sql=${sql//@@ACCESS_APP_PASSWORD@@/$ACCESS_APP_PASSWORD}
+sql=${sql//@@ACCESS_MIGRATOR_PASSWORD@@/$ACCESS_MIGRATOR_PASSWORD}
 sql=${sql//@@KEYCLOAK_DB_PASSWORD@@/$KEYCLOAK_DB_PASSWORD}
 
 # MYSQL_PWD keeps the root password off the command line.
 MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot <<< "$sql"
-echo "01-rollingstone.sh: schemas rollingstone_inventory, rollingstone_tenant and keycloak and their users created"
+echo "01-rollingstone.sh: schemas rollingstone_inventory, rollingstone_tenant, rollingstone_access and keycloak and their users created"

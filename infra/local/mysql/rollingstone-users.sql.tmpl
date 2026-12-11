@@ -6,6 +6,7 @@
 
 CREATE DATABASE IF NOT EXISTS rollingstone_inventory CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS rollingstone_tenant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS rollingstone_access CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS keycloak CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- rollingstone-inventory-service runtime: DML only, on its own schema only, TLS only.
@@ -23,6 +24,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_tenant.* TO 'rs_tenant_app'
 -- rollingstone-tenant-service migrations (Flyway): DDL on its own schema only, TLS only.
 CREATE USER IF NOT EXISTS 'rs_tenant_migrator'@'%' IDENTIFIED BY '@@TENANT_MIGRATOR_PASSWORD@@' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_tenant.* TO 'rs_tenant_migrator'@'%';
+
+-- rollingstone-access-service runtime: DML only, on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_access_app'@'%' IDENTIFIED BY '@@ACCESS_APP_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_access.* TO 'rs_access_app'@'%';
+
+-- rollingstone-access-service migrations (Flyway): DDL on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_access_migrator'@'%' IDENTIFIED BY '@@ACCESS_MIGRATOR_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_access.* TO 'rs_access_migrator'@'%';
 
 -- Keycloak: its own schema only.
 CREATE USER IF NOT EXISTS 'keycloak'@'%' IDENTIFIED BY '@@KEYCLOAK_DB_PASSWORD@@' REQUIRE SSL;

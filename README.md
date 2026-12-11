@@ -74,7 +74,8 @@ never used by a Rollingstone service: it is left for a developer's own Keycloak.
 | Compose RabbitMQ AMQP / console | 5673 / 15673 |
 | `rollingstone-inventory-service` API / actuator | 8090 / 8091 |
 | `rollingstone-tenant-service` API / actuator and `/actuator/jwks` | 8092 / 8093 |
-| Access, facility, master-data services (Phase 3a) | 8094 / 8095, 8096 / 8097, 8098 / 8099 |
+| `rollingstone-access-service` API / actuator and `/actuator/jwks` | 8094 / 8095 |
+| Facility, master-data services (Phase 3a) | 8096 / 8097, 8098 / 8099 |
 | Platform operator sign-in (`tenant-api.sh`, loopback redirect) | 127.0.0.1:4299 |
 
 ### Inventory service on the local stack
@@ -125,7 +126,7 @@ SPRING_PROFILES_ACTIVE=local java -jar \
   services/rollingstone-tenant-service/target/rollingstone-tenant-service-0.1.0-SNAPSHOT.jar         # :8092, actuator :8093
 infra/local/api/tenant-api.sh provision tenant-a "Synthetic Tenant A"   # signs you in as a platform operator
 infra/local/api/tenant-api.sh provision tenant-b "Synthetic Tenant B"
-infra/local/native/setup.sh keycloak                   # stand-in workload clients (inbound, wave planning)
+infra/local/native/setup.sh keycloak                   # stand-in workload clients; synthetic users controller, supervisor, picker
 infra/local/native/setup.sh check
 
 SPRING_PROFILES_ACTIVE=local java -jar \
@@ -133,6 +134,11 @@ SPRING_PROFILES_ACTIVE=local java -jar \
 # or: SPRING_PROFILES_ACTIVE=local ./mvnw -B -ntp -pl services/rollingstone-inventory-service spring-boot:run
 
 infra/local/api/inventory-api.sh                       # token, then POST a receipt and GET availability
+
+SPRING_PROFILES_ACTIVE=local java -jar \
+  services/rollingstone-access-service/target/rollingstone-access-service-0.1.0-SNAPSHOT.jar         # :8094, actuator :8095
+infra/local/api/access-api.sh tenant-a roles           # signs you in as tenant-a's administrator (passkey)
+infra/local/api/access-api.sh tenant-a scopes picker.tenant-a WH1 WH2/Z1
 infra/local/api/inventory-api.sh --sku SKU-1 --quantity 25 --tenant tenant-b
 
 TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-access-service: role assignments, facility/zone/owner scopes and user lifecycle within a tenant's realm
+  (MAP rollingstone-access-service, row 2). The only writer of scope assignments; it publishes UserScopeChanged and
+  UserDisabled, from which every checking service builds its scope projection (ADR-0006).
+  Implements: docs/plan/PHASE-3A-SAAS-FOUNDATION.md §3.2; ADR-0006; WMS §15, §16, §18; FEDRAMP §4, §5, §11;
+  DEV-03, DEV-08, DEV-12; G8, G9
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../platform/rollingstone-parent/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>rollingstone-access-service</artifactId>
+  <name>Rollingstone access service</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-security-starter</artifactId>
+    </dependency>
+    <!-- No JPA: every statement is explicit JDBC with its tenant (DEV-02 control 3); there are no entities to map. -->
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-starter</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-audit-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-messaging-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-policy-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-flyway</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>src/main/resources-filtered</directory>
+        <filtering>true</filtering>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <!-- ADR-0004: Jib image on the digest-pinned Temurin 21 JRE base (configured in rollingstone-parent). -->
+      <plugin>
+        <groupId>com.google.cloud.tools</groupId>
+        <artifactId>jib-maven-plugin</artifactId>
+        <configuration>
+          <to>
+            <image>rollingstone-access-service</image>
+          </to>
+          <container>
+            <mainClass>com.rollingstone.access.RollingstoneAccessServiceApplication</mainClass>
+            <ports>
+              <port>8094</port>
+              <port>8095</port>
+            </ports>
+          </container>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

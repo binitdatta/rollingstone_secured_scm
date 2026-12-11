@@ -1,0 +1,14 @@
+{
+  "_comment": "Cryptographic inventory entry for rollingstone-access-service. Implements: FEDRAMP §7 'Inventory', §21; DEV-01, DEV-04, DEV-12. Demonstration (ADR-0001): not authorization evidence.",
+  "component": "${project.artifactId}",
+  "componentVersion": "${project.version}",
+  "module": "BC-FJA ${bc-fips.version} (CMVP #4743) in approved-only mode, through rollingstone-security-starter",
+  "uses": [
+    {"use": "Access-token signature verification (JWS): tenant realms", "algorithms": ["RS256", "PS256"], "keys": "Keycloak realm RSA 3072 (4096 on Keycloak before 26.8)"},
+    {"use": "Client assertions (private_key_jwt) for rollingstone-access-service-client in each tenant realm", "algorithms": ["RS256"], "keys": "the service's RSA key (DEV-12, D7), public half at /actuator/jwks"},
+    {"use": "TLS to MySQL 8.4 (client side)", "algorithms": ["TLS 1.3", "TLS 1.2 with ECDHE and AES-GCM"], "provider": "BCJSSE (fips:BCFIPS)"},
+    {"use": "RabbitMQ client", "algorithms": [], "note": "local POC: plaintext AMQP on localhost. Production: TLS 1.2+ through BCJSSE with authenticated clients (ADR-0005; FEDRAMP §12)"},
+    {"use": "Keycloak Admin API and token endpoint", "algorithms": [], "note": "local POC: HTTP on localhost. Production: TLS 1.2+ through BCJSSE inside the boundary"}
+  ],
+  "notUsed": ["MD5", "SHA-1 for security", "bcrypt", "scrypt", "argon2", "RSA1_5", "passwords: this service never handles one"]
+}

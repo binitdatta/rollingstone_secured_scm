@@ -1,0 +1,54 @@
+# rollingstone-access-service. Secrets and endpoints come from the environment (FEDRAMP §9): locally from the file
+# written by infra/local/native/setup.sh; in production from the secret manager with workload identity.
+# Implements: docs/plan/PHASE-3A-SAAS-FOUNDATION.md §3.2; ADR-0006; DEV-02 control 4, DEV-03, DEV-12, DEV-13; FEDRAMP §9
+spring:
+  application:
+    name: rollingstone-access-service
+  datasource:
+    # Runtime user: DML on rollingstone_access only (DEV-02 control 4). TLS is required by the server.
+    url: ${ROLLINGSTONE_ACCESS_DB_URL}
+    username: ${ROLLINGSTONE_ACCESS_DB_USERNAME}
+    password: ${ROLLINGSTONE_ACCESS_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+  flyway:
+    url: ${ROLLINGSTONE_ACCESS_DB_URL}
+    user: ${ROLLINGSTONE_ACCESS_MIGRATION_USERNAME}
+    password: ${ROLLINGSTONE_ACCESS_MIGRATION_PASSWORD}
+    locations: classpath:db/migration
+  rabbitmq:
+    host: ${ROLLINGSTONE_RABBITMQ_HOST:localhost}
+    port: ${ROLLINGSTONE_RABBITMQ_PORT:5672}
+    username: ${ROLLINGSTONE_RABBITMQ_USERNAME:rollingstone-access-service}
+    password: ${ROLLINGSTONE_RABBITMQ_PASSWORD}
+    virtual-host: rollingstone
+
+# Local port plan in README.md "Local ports".
+server:
+  port: ${ROLLINGSTONE_ACCESS_PORT:8094}
+management:
+  server:
+    port: ${ROLLINGSTONE_ACCESS_MANAGEMENT_PORT:8095}
+  endpoints:
+    web:
+      exposure:
+        # jwks: Keycloak fetches this service's public workload key here, without a token, for
+        # rollingstone-access-service-client in every tenant realm (D7; DEV-12).
+        include: health,jwks
+
+rollingstone:
+  security:
+    service-name: rollingstone-access-service
+    audience: rollingstone-access-service
+    policy-version: access-v1
+    # Tenant issuers are <keycloak-url>/realms/rollingstone-<tenant>, trusted while the tenant is active (DEV-03).
+    keycloak-url: ${ROLLINGSTONE_KEYCLOAK_URL}
+    client:
+      # One key per service (D7): it signs rollingstone-access-service-client's assertions in every tenant realm; its
+      # public half is served at /actuator/jwks on the management port.
+      signing-key-location: ${ROLLINGSTONE_ACCESS_SIGNING_KEY}
+      key-id: ${ROLLINGSTONE_ACCESS_SIGNING_KEY_ID:rollingstone-access-service}
+  messaging:
+    context: access
+    tenant-registry:
+      enabled: true

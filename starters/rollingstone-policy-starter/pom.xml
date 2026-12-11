@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  rollingstone-policy-starter: the in-process authorization evaluator for facility, zone and owner scopes, each service's
+  projection of user scopes fed by the access context's events, SQL filters for lists, the disabled-user gate and the
+  maker-checker check (ADR-0006).
+  Implements: docs/plan/PHASE-3A-SAAS-FOUNDATION.md §2.3; ADR-0006; WMS §15 "Scope model", "Policy checks",
+  "Separation of duties"; FEDRAMP §5 "Reusable Maven artifacts", §11 "Policy dimensions"; G8
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.rollingstone</groupId>
+    <artifactId>rollingstone-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../platform/rollingstone-parent/pom.xml</relativePath>
+  </parent>
+  <artifactId>rollingstone-policy-starter</artifactId>
+  <name>Rollingstone policy starter</name>
+  <dependencies>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-security-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-audit-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-messaging-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>com.rollingstone</groupId>
+      <artifactId>rollingstone-tenant-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

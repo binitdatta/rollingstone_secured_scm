@@ -123,6 +123,11 @@
       </dependency>
       <dependency>
         <groupId>com.rollingstone</groupId>
+        <artifactId>rollingstone-policy-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.rollingstone</groupId>
         <artifactId>rollingstone-tenant-test</artifactId>
         <version>${project.version}</version>
       </dependency>

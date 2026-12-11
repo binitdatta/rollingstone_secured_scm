@@ -44,6 +44,12 @@ public class RollingstoneAuthenticationEntryPoint implements AuthenticationEntry
                 log.error("Security outcome listener failed for an authentication failure", ex);
             }
         }
+        writeUnauthorized(request, response, exception);
+    }
+
+    /** The 401 response alone, without notifying listeners: for callers that audited the refusal themselves. */
+    public void writeUnauthorized(HttpServletRequest request, HttpServletResponse response,
+            AuthenticationException exception) throws IOException {
         boolean dpop = RollingstoneAuthenticationManagerResolver.usesDpopScheme(request);
         String scheme = dpop ? "DPoP" : "Bearer";
         StringBuilder challenge = new StringBuilder(scheme);

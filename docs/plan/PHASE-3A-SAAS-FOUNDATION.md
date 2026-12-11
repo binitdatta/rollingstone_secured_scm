@@ -138,6 +138,21 @@ All are free on your Mac today (checked 2026-12-10).
 - **Rules:** no scope record means deny. Tenant-wide access is an explicit `ALL` grant, never implied by a role. Network directors get tenant-wide read through such a grant (WMS §16).
 - Every decision is audited with the policy version.
 - Out-of-scope reads return 404, like cross-tenant reads (ADR-0002), so a supervisor can't probe another warehouse's IDs.
+- **Built (section 4, 2026-12-11):**
+  - **The evaluator is in-process** (ADR-0006). `@policy.facility(id)` either passes or answers 404. `PolicyChecks`
+    also gives list filters (`ScopeFilter`, a SQL predicate with the tenant), maker-checker
+    (`requireDifferentApprover`) and separation of duties (`requireNotSelf`).
+  - **Workloads** (actor `service`) are limited by their OAuth scopes, never by facility.
+  - **A disabled user is refused on their next request** (401). The security starter gained a `PrincipalGate`
+    extension point; the policy starter's `DisabledUserGate` uses it, and the refusal is audited.
+  - **The policy version** `rollingstone-policy-1` is appended to each service's own, e.g. `access-v1+rollingstone-policy-1`.
+  - **Measured in the tests:** a scope change took effect 33 ms after the event was published, and a disable
+    refused the next token after 44 ms.
+  - **Changes from the plan text above:**
+    - **No checking service consumes the access stream yet.** Consumer queues and broker users arrive with each
+      checking service (sections 5–7). The projection, its handler and the consumer are proven by the starter's
+      `PolicyIT`.
+    - **The access service reads its own tables** (`AuthoritativeScopes`) instead of a projection of its own events.
 
 ### 2.4 Keycloak: template, platform realm and provisioner
 - **Realm template** additions:
@@ -245,6 +260,35 @@ Every service gets:
 - **Users are not created here:** synthetic users come from provisioning and the setup script; no passwords pass through this API.
 - **Events:** `UserScopeChanged`, `UserDisabled`.
 - **Later (3b):** entitlement reviews, JIT elevation.
+- **Built (section 4, 2026-12-11):** port 8094, actuator and `/actuator/jwks` on 8095.
+  - **API:** `/v1/access`, for people with `tenant-administrator` only (never workloads):
+    - `GET users`, `GET users/{id}`, `GET users/{id}/history`, `GET roles`;
+    - `PUT` and `DELETE users/{id}/roles/{role}`;
+    - `PUT users/{id}/scopes` and `POST users/{id}/disable`. Both need If-Match: 428 without it, 412 when it is
+      stale.
+  - **Keycloak:** every call goes through `rollingstone-access-service-client` in the caller's own realm
+    (`view-users` and `manage-users` only). The tests prove that this client cannot list or create clients, change
+    the realm, or read another realm or master (AC7).
+  - **Disabling a user:** the user is disabled in Keycloak and every session ends first. Then the status is
+    recorded and `UserDisabled` is published. A retry completes a half-done disable, and repeating it changes
+    nothing.
+  - **Separation of duties:** nobody changes their own roles, scopes or status (403, audited).
+  - **Changes from the plan text above:**
+    - **No stored role catalog.** It is read from the realm, so it never drifts from the template. Without
+      `view-realm`, which the client is not given, Keycloak shows roles only through role mappings. So the catalog
+      is read through the client's own service account, and **every composite role counts as privileged** (fail
+      safe), as does the `rollingstone-privileged` marker.
+    - **The schema** is `user_access` (status and version, the ETag), `user_scope`, `user_access_history`, `outbox`
+      and `audit_outbox`.
+  - **Tenant service, from the section 4 review:**
+    - **`CrossTenantIT` with the coverage gate** is added. The test kit's gate now also runs in services without
+      Spring Data.
+    - **Migration V2** puts the tenant in the key of `provisioning_step`, with a foreign key to its tenant's run.
+      Before it, `ON DUPLICATE KEY UPDATE` matched on the run ID alone.
+  - **Local stack:**
+    - Schema `rollingstone_access` with `rs_access_app` and `rs_access_migrator`, and the properties file.
+    - The `keycloak` step adds the synthetic users controller, supervisor and picker to provisioned realms.
+    - `infra/local/api/access-api.sh` signs in as the tenant administrator (with a passkey) and calls the API.
 
 ### 3.3 `rollingstone-facility-service` (MAP row 3; WMS §04 "Hierarchy", "Location attributes", "Physical zones"; §18 "Facility")
 - **Schema `rollingstone_facility`:** warehouse > building > zone > aisle > bay > level > location (WMS §04 hierarchy). Zone types are the WMS §04 physical zones: receiving, QC, quarantine, reserve, forward pick, cross-dock, automation, packing, staging, shipping, returns.
@@ -356,3 +400,4 @@ Every service gets:
 | 2026-12-10 | Section 1 built: `rollingstone-messaging-starter`, inventory moved onto it, topology and users for the tenant, access, facility and master-data contexts. Stream replay moved to section 3. |
 | 2026-12-10 | Section 2 built (§2.4): template version 2, platform realm, provisioner, service keys by JWKS URL at `/actuator/jwks`. Changes from the plan text and the Keycloak 26.8/26.2.5 findings are recorded in §2.4. |
 | 2026-12-10 | Section 3 built (§2.2, §3.1): tenant service with provisioning, the issuer allowlist from the tenant stream, platform paths. Changes from the plan text are recorded in §3.1. |
+| 2026-12-11 | Section 4 built (§2.3, §3.2): policy starter and access service; tenant service cross-tenant gate and step key. Changes from the plan text are recorded in §2.3 and §3.2. |

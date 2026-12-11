@@ -12,7 +12,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.core.type.filter.RegexPatternTypeFilter;
-import org.springframework.data.repository.support.Repositories;
 import org.springframework.util.ClassUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
@@ -49,13 +48,10 @@ public final class CrossTenantCoverage {
                 }
             }
         }
-        Repositories repositories = new Repositories(context);
-        for (Class<?> domainType : repositories) {
-            repositories.getRepositoryInformationFor(domainType).ifPresent(info -> {
-                if (info.getRepositoryInterface().getName().startsWith(applicationPackage)) {
-                    required.add("repository " + info.getRepositoryInterface().getName());
-                }
-            });
+        // Services with JDBC only (no Spring Data) have no repositories to cover.
+        if (ClassUtils.isPresent("org.springframework.data.repository.support.Repositories",
+                CrossTenantCoverage.class.getClassLoader())) {
+            required.addAll(SpringDataRepositories.under(context, applicationPackage));
         }
         for (Object bean : context.getBeansWithAnnotation(TenantScopedSqlAccess.class).values()) {
             Class<?> type = AopUtils.getTargetClass(bean);
@@ -117,5 +113,23 @@ public final class CrossTenantCoverage {
             }
         });
         return covered;
+    }
+
+    /** Kept apart so this class loads without Spring Data on the classpath. */
+    private static final class SpringDataRepositories {
+
+        static Set<String> under(ApplicationContext context, String applicationPackage) {
+            Set<String> required = new TreeSet<>();
+            org.springframework.data.repository.support.Repositories repositories =
+                    new org.springframework.data.repository.support.Repositories(context);
+            for (Class<?> domainType : repositories) {
+                repositories.getRepositoryInformationFor(domainType).ifPresent(info -> {
+                    if (info.getRepositoryInterface().getName().startsWith(applicationPackage)) {
+                        required.add("repository " + info.getRepositoryInterface().getName());
+                    }
+                });
+            }
+            return required;
+        }
     }
 }

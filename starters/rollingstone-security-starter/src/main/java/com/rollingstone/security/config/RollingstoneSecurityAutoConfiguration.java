@@ -56,6 +56,8 @@ import com.rollingstone.security.token.SecurityOutcomeListener;
 import com.rollingstone.security.token.TrustedIssuer;
 import com.rollingstone.security.token.TrustedIssuerRegistry;
 import com.rollingstone.security.web.AuthenticatedRequestNotifier;
+import com.rollingstone.security.web.PrincipalGate;
+import com.rollingstone.security.web.PrincipalGateFilter;
 import com.rollingstone.security.web.CorrelationIdFilter;
 import com.rollingstone.security.web.ManagementPortGuard;
 import com.rollingstone.security.web.RollingstoneAccessDeniedHandler;
@@ -163,8 +165,8 @@ public class RollingstoneSecurityAutoConfiguration {
     SecurityFilterChain rollingstoneApiSecurityFilterChain(HttpSecurity http,
             AuthenticationManagerResolver<HttpServletRequest> resolver,
             RollingstoneAuthenticationEntryPoint entryPoint, RollingstoneAccessDeniedHandler accessDeniedHandler,
-            CorsConfigurationSource corsConfigurationSource, ObjectProvider<SecurityOutcomeListener> listeners)
-            throws Exception {
+            CorsConfigurationSource corsConfigurationSource, ObjectProvider<SecurityOutcomeListener> listeners,
+            ObjectProvider<PrincipalGate> gates) throws Exception {
         // DEV-05: Spring Security's DPoP filter verifies the proof (htm, htu, iat, jti replay, ath) and the cnf.jkt
         // binding; the access token itself is validated by the same multi-issuer resolver as bearer tokens.
         http.authenticationManager(new ProviderManager(new DPoPAuthenticationProvider(authentication -> resolver
@@ -193,6 +195,11 @@ public class RollingstoneSecurityAutoConfiguration {
                         .frameOptions(frame -> frame.deny())
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER)))
                 .addFilterBefore(new AuthenticatedRequestNotifier(listeners.orderedStream().toList()),
+                        AuthorizationFilter.class)
+                // After the notifier (same position, added later): refuses validated callers who must no longer be
+                // served, e.g. users disabled since their token was issued (ADR-0006 §3).
+                .addFilterBefore(new PrincipalGateFilter(gates.orderedStream().toList(), entryPoint,
+                        listeners.orderedStream().toList()),
                         AuthorizationFilter.class);
         return http.build();
     }
