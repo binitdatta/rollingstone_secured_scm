@@ -13,6 +13,8 @@
 # through its redirect http://localhost:4200/callback, which this script listens on until the portal of section 8
 # takes that port). Sign in as the tenant administrator that provisioning created: the role is privileged, so Keycloak
 # asks for your passkey (FEDRAMP §4 "Administration"). The access token stays in memory and is never printed or written.
+# If the browser is still signed in to the realm as someone without tenant-administrator (for example a persona used
+# with masterdata-api.sh), that Keycloak session is ended and the sign-in form appears again.
 #
 # Settings: ROLLINGSTONE_ACCESS_URL (default http://localhost:8094)
 #           ROLLINGSTONE_KEYCLOAK_URL (default http://localhost:8080)

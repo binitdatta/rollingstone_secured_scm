@@ -159,6 +159,13 @@ All are free on your Mac today (checked 2026-12-10).
   - **`@policy.entireFacility(id)`** for configuring a facility as a whole. Only a grant on that facility (or `ALL`)
     with no zone and no owner covers it, so a zone supervisor can read the warehouse but not reconfigure it.
   - **The policy version is `rollingstone-policy-2`.**
+- **Section 6 additions (2026-12-11): tenant-level resources** (master data belongs to no warehouse):
+  - **Reading** uses `ScopedResource.tenantLevel(owner)`. Any grant covers its facility dimension, so a WH1
+    supervisor reads every item; a grant with an owner still narrows it to that owner's data.
+  - **Changing** uses `ScopedResource.tenantWide(owner)`. Only an `ALL` grant covers it, narrowed by the grant's
+    owner. A partner shared by every owner (supplier, store, carrier) needs `ALL` with no owner.
+  - **`ScopeFilter.ownerPredicate(column)`** filters lists by owner only: any grant without an owner sees every row.
+  - **The policy version is `rollingstone-policy-3`.** Recorded in ADR-0006's revision log.
 
 ### 2.4 Keycloak: template, platform realm and provisioner
 - **Realm template** additions:
@@ -224,7 +231,8 @@ Every service gets:
   4. create the first tenant administrator (temporary password returned once, never stored or logged);
   5. register the issuer: publish `TenantActivated`;
   6. verify the tenant service's workload token in the new realm;
-  7. give the first tenant administrator scope `ALL` through the access service (section 5; see "Built" below).
+  7. give the first tenant administrator scope `ALL` through the access service (section 5; see "Built" below);
+  8. `RESTRICT_DEFAULT_ROLE` (section 6): empty the realm's default role (see "Built" below).
 - **Tenant API:** `GET /v1/tenant` for the portal: name, tier, feature flags.
 - **Script:** `infra/local/api/tenant-api.sh` provisions, shows status and suspends.
 - **Built (section 3, 2026-12-10):** port 8092, actuator and `/actuator/jwks` on 8093.
@@ -252,6 +260,11 @@ Every service gets:
       There is no facility layout to apply by default: tenants create their own.
     - **Upgrading a provisioned tenant:** repeating the provision request for a tenant provisioned before a step
       existed runs only the new steps. The answer is 200 with outcome `UPDATED`.
+    - **Step 8 is `RESTRICT_DEFAULT_ROLE` (section 6).** A realm created through the Admin API gets a default role
+      holding `offline_access`, `uma_authorization` and the account roles, so every new user would hold them. The
+      template's client scopes already refuse offline tokens (`invalid_scope`), but under DEV-05 nobody should hold
+      the role either. The step removes every composite of `default-roles-<realm>` and records what it removed.
+      Existing tenants get it by re-provisioning (`UPDATED`).
     - **No re-issue endpoint for the administrator's credential.** A lost temporary password is reset by an
       operator in Keycloak, until the access service (section 4) covers it.
     - **Suspension does not disable the realm.** Every service stops trusting the issuer; the realm and its sessions
@@ -356,6 +369,58 @@ Every service gets:
   - change request: the dual-approval record (maker, checker, before and after, decision, reason).
 - **Dual approval (D3):** sensitive changes create a pending change request; only a different person with the approver role can approve or reject. The change and its events happen only on approval. Each step is audited.
 - **Events:** `ItemChanged`, `PartnerChanged`.
+- **Built (section 6, 2026-12-11):** port 8098, actuator 8099. JDBC through `@TenantScopedSqlAccess` stores, as in
+  sections 3–5.
+  - **Maintainer decisions (2026-12-11):**
+    - **An item belongs to one inventory owner** (3PL style). Its key is owner + SKU, so the same SKU may exist for
+      two owners; a person whose grant names an owner sees only that owner's items. The owner must be an `ACTIVE`
+      business partner of type `INVENTORY_OWNER` (400 if it is missing or of another type, 409 while it is inactive).
+    - **A new supplier, carrier or inventory owner is created `INACTIVE`**, with its activation request pending in
+      the same call. Stores and customer destinations are active at once.
+    - **A new item's tracking and conversions take effect at once.** Only later changes to them need approval.
+  - **API `/v1/masterdata`:**
+    - partners: list (by type and status, paged by ID), get, create, update (name, address, time zone, service
+      calendar: at once), `PUT …/identifiers` (202, a change request), `activate` and `deactivate` (200 for stores
+      and customer destinations, 202 for the others);
+    - items: list (by owner and status, paged by `owner/sku`), get, `GET /barcodes/{barcode}`, create, update
+      (description, dimensions, pallet configuration, barcodes, status: at once), `PUT …/tracking` and
+      `PUT …/uom-conversions` (202);
+    - change requests: list (default `PENDING`), get, `approve`, `reject` (a reason is required), `withdraw`.
+    - If-Match on every change to an existing record and on every decision: 428 without it, 412 when it is stale.
+  - **Dual approval (ADR-0006 §5; AC8):**
+    - A request records the kind, the target, the target's owner, the sensitive values `before` and `after`, the maker
+      and, once decided, the checker, the decision and its reason.
+    - **One pending request per record**, enforced by a unique key on a generated column; a second proposal is 409.
+      Ordinary changes go on meanwhile and do not invalidate it.
+    - **Approval applies `after` only if the record's sensitive values still equal `before`.** Otherwise it is 409
+      and the request stays pending, to be rejected or withdrawn.
+    - **The checker** holds `master-data-approver`, is not the maker (holding both roles does not help), and has the
+      scope to make the change itself. The database refuses a checker equal to the maker as well
+      (`ck_change_request_checker`). Two checkers racing decide a request once.
+    - **Only the maker withdraws** (403 for anyone else). A withdrawal records no checker.
+    - The change's event names the request as its causation ID, and every step is audited
+      (`masterdata.change.approve|reject|withdraw`, `masterdata.partner.*`, `masterdata.item.*`).
+  - **Authorization:** reading needs a person of the tenant; proposing needs `master-data-maintainer`; approving
+    needs `master-data-approver`; the change-request lists need either. **Only people act on master data in 3a:**
+    workloads and AI actors are refused (403). Services will read master data from its events; AI employees wait
+    for G1. Scope uses the tenant-level rules of §2.3.
+  - **Validation:** GTINs (8, 12, 13 or 14 digits) and GLNs carry a valid GS1 check digit; DUNS has 9 digits; SCAC
+    2–4 capital letters; EDI `QUALIFIER:ID`. Identifiers are unique per tenant and scheme; barcodes are unique per
+    tenant. A barcode's unit must be the base unit or a converted one (400), and a proposal cannot remove a unit a
+    barcode uses (409).
+  - **Events:** `ItemChanged` (aggregate `<owner>/<sku>`) and `PartnerChanged`, full state, with no facility in the
+    envelope.
+  - **Changes from the plan text above:**
+    - **A partner's service calendar** is a list of weekly windows (day, opens, closes, as `HH:mm`) in the partner's
+      time zone. Holidays wait for a spec section.
+    - **Units of measure are codes the tenant chooses** (`EA`, `CS`, `PL`, …), each a whole number of base units.
+  - **Known gap, as in section 5:** the scope projection starts empty. Locally, re-set the maintainer's and
+    approver's scopes after the master-data queue is imported.
+  - **Local stack:** schema `rollingstone_masterdata` with `rs_masterdata_app` and `rs_masterdata_migrator`; queue
+    `rollingstone.access.events.masterdata` with its dead-letter queue; the properties file; `masterdata-api.sh`,
+    which signs in a named persona. `setup.sh keycloak` now also creates the `maintainer` and `approver` personas,
+    resets each persona's password to the one in `infra/keycloak/.generated/<tenant>-users.env` (rendering keeps
+    passwords already generated), clears any lockout, and proves every persona signs in (`signin_check.py`).
 
 ### 3.5 Changes to `rollingstone-inventory-service` (MAP row 8; WMS §06 "Balance identity")
 - Moves to the messaging starter (2.1) with no behavior change.
@@ -401,6 +466,9 @@ Every service gets:
 - **Tenant realms are provisioned, not imported.** After `setup.sh platform`, you provision `tenant-a` and `tenant-b` with `tenant-api.sh`. Your existing imported realms are replaced (`ROLLINGSTONE_REPLACE_REALMS=1`).
 - `.run/` configurations for each service and the portal (`npm start`).
 - README: start order, ports table, the checkpoint walkthrough.
+- **Personas (section 6):** each tenant realm has the synthetic users `controller`, `supervisor`, `picker`,
+  `maintainer` and `approver`. Their passwords stay in `infra/keycloak/.generated/<tenant>-users.env`; `setup.sh
+  keycloak` keeps Keycloak in step with that file and checks every sign-in before it reports success.
 
 ---
 
@@ -453,3 +521,4 @@ Every service gets:
 | 2026-12-10 | Section 3 built (§2.2, §3.1): tenant service with provisioning, the issuer allowlist from the tenant stream, platform paths. Changes from the plan text are recorded in §3.1. |
 | 2026-12-11 | Section 4 built (§2.3, §3.2): policy starter and access service; tenant service cross-tenant gate and step key. Changes from the plan text are recorded in §2.3 and §3.2. |
 | 2026-12-11 | Section 5 built (§3.3): facility service. Provisioning step 7 gives the first administrator scope `ALL`, replacing baseline facility configuration (§3.1); template version 3 (§2.4); `@policy.entireFacility` (§2.3); batch event append (§2.1). Known gap: the scope projection of a later service starts empty. |
+| 2026-12-11 | Section 6 built (§3.4): master-data service with dual approval; maintainer decisions recorded there. Tenant-level scope and `rollingstone-policy-3` (§2.3); provisioning step 8 `RESTRICT_DEFAULT_ROLE` (§3.1); personas and password sync (§5). |

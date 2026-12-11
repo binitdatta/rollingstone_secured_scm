@@ -28,6 +28,7 @@
     <module>services/rollingstone-tenant-service</module>
     <module>services/rollingstone-access-service</module>
     <module>services/rollingstone-facility-service</module>
+    <module>services/rollingstone-masterdata-service</module>
   </modules>
 
   <build>

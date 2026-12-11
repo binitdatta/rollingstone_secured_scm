@@ -54,7 +54,7 @@ class ProvisioningIT extends TenantServiceITBase {
         assertThat(view.path("provisioning").path("steps").valueStream().map(step -> step.path("step").asString() + ":"
                 + step.path("status").asString())).containsExactly("RESERVE_KEY:DONE", "CREATE_REALM:DONE",
                 "VERIFY_REALM:DONE", "CREATE_ADMINISTRATOR:DONE", "ACTIVATE:DONE", "WORKLOAD_ACCESS:DONE",
-                "ADMINISTRATOR_SCOPE:DONE");
+                "ADMINISTRATOR_SCOPE:DONE", "RESTRICT_DEFAULT_ROLE:DONE");
 
         // The first administrator got scope ALL from the access service, asked with this service's workload token
         // in the new realm, carrying access.bootstrap and the access service's audience (ADR-0006 §4; DEV-12).
@@ -73,6 +73,9 @@ class ProvisioningIT extends TenantServiceITBase {
         assertThat(realm.path("attributes").path(RealmTemplate.PROVISIONING_RUN).asString())
                 .isEqualTo(view.path("provisioning").path("runId").asString());
         assertThat(realm.path("attributes").path(RealmTemplate.TEMPLATE_VERSION).asString()).isEqualTo("3");
+        // Its default role grants nothing: no offline_access, so no offline tokens (DEV-05).
+        assertThat(admin.json(admin.send("GET", "/admin/realms/rollingstone-" + tenant
+                + "/roles/default-roles-rollingstone-" + tenant + "/composites", null))).isEmpty();
 
         // The first administrator: tenant administrator, temporary password, passkey and new password required.
         JsonNode administrator = body.path("administrator");
@@ -175,6 +178,13 @@ class ProvisioningIT extends TenantServiceITBase {
         admin.require(admin.send("DELETE", realm + "/client-scopes/" + scope, null), 204);
         jdbc.sql("DELETE FROM provisioning_step WHERE tenant_id = ? AND step = 'ADMINISTRATOR_SCOPE'").param(1, tenant)
                 .update();
+        // ... and, as realms provisioned before RESTRICT_DEFAULT_ROLE, a default role that grants offline_access.
+        String defaultRole = realm + "/roles/default-roles-rollingstone-" + tenant;
+        admin.require(admin.send("POST", defaultRole + "/composites", "[" + admin.send("GET", realm
+                + "/roles/offline_access", null).body() + "]"), 204);
+        assertThat(admin.json(admin.send("GET", defaultRole + "/composites", null))).isNotEmpty();
+        jdbc.sql("DELETE FROM provisioning_step WHERE tenant_id = ? AND step = 'RESTRICT_DEFAULT_ROLE'").param(1, tenant)
+                .update();
 
         HttpResponse<String> repeated = provision(tenant);
         assertThat(repeated.statusCode()).as(repeated.body()).isEqualTo(200);
@@ -190,6 +200,10 @@ class ProvisioningIT extends TenantServiceITBase {
         assertThat(admin.json(admin.send("GET", realm + "/clients/" + client + "/default-client-scopes", null))
                 .valueStream().map(s -> s.get("name").asString())).contains("access.bootstrap");
         assertThat(ACCESS.callsFor(administratorId(tenant))).hasSize(2);
+        assertThat(run.path("steps").valueStream().filter(step -> step.path("step").asString()
+                .equals("RESTRICT_DEFAULT_ROLE")).findFirst().orElseThrow().path("detail").asString())
+                .contains("removed offline_access");
+        assertThat(admin.json(admin.send("GET", defaultRole + "/composites", null))).isEmpty();
 
         HttpResponse<String> again = provision(tenant);
         assertThat(again.statusCode()).isEqualTo(200);

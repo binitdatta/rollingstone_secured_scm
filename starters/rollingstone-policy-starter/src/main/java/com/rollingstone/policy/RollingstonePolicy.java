@@ -12,7 +12,7 @@ public interface RollingstonePolicy {
      * The version of the rule set. Raised whenever a rule changes; written into every audit event of a service that
      * uses this starter (FEDRAMP §10 "policy version"; ADR-0006 §6).
      */
-    String VERSION = "rollingstone-policy-2";
+    String VERSION = "rollingstone-policy-3";
 
     PolicyDecision decide(PolicyRequest request);
 }

@@ -24,7 +24,13 @@ public enum ProvisioningStep {
      * scope, and nobody sets their own. A realm created from template version 2 first gets the template's
      * access.bootstrap client scope for this service's workload client.
      */
-    ADMINISTRATOR_SCOPE;
+    ADMINISTRATOR_SCOPE,
+    /**
+     * The realm's default role grants nothing (DEV-05; template "Default roles: intentionally empty"). Keycloak adds
+     * offline_access, uma_authorization and the account roles to it when a realm is created through the Admin API,
+     * whatever the representation says; this step removes them. Last, so earlier tenants get it on re-provisioning.
+     */
+    RESTRICT_DEFAULT_ROLE;
 
     public boolean beforeActivation() {
         return ordinal() < ACTIVATE.ordinal();

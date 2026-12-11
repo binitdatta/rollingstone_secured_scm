@@ -88,6 +88,33 @@ public final class ScopeFilter {
         return new Predicate("(" + String.join(" OR ", clauses) + ")", params);
     }
 
+    /**
+     * The predicate for tenant-level reference data (items, partners), which belongs to no facility: the facility
+     * dimension does not narrow it, an owner grant does. Rows without an owner are visible to every scoped caller.
+     *
+     * @param ownerColumn the owner column; required
+     */
+    public Predicate ownerPredicate(String ownerColumn) {
+        column(ownerColumn);
+        if (unrestricted) {
+            return new Predicate("1 = 1", Map.of());
+        }
+        if (grants.isEmpty()) {
+            return new Predicate("1 = 0", Map.of());
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        List<String> clauses = new ArrayList<>();
+        for (int i = 0; i < grants.size(); i++) {
+            ScopeGrant grant = grants.get(i);
+            if (grant.owner() == null) {
+                return new Predicate("1 = 1", Map.of());
+            }
+            clauses.add("(" + ownerColumn + " IS NULL OR " + ownerColumn + " = :scope_o" + i + ")");
+            params.put("scope_o" + i, grant.owner());
+        }
+        return new Predicate("(" + String.join(" OR ", clauses) + ")", params);
+    }
+
     private static void column(String name) {
         if (name == null || !COLUMN.matcher(name).matches()) {
             throw new IllegalArgumentException("Invalid column name: " + name);

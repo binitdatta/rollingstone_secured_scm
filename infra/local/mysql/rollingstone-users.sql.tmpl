@@ -8,6 +8,7 @@ CREATE DATABASE IF NOT EXISTS rollingstone_inventory CHARACTER SET utf8mb4 COLLA
 CREATE DATABASE IF NOT EXISTS rollingstone_tenant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS rollingstone_access CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS rollingstone_facility CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS rollingstone_masterdata CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS keycloak CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- rollingstone-inventory-service runtime: DML only, on its own schema only, TLS only.
@@ -41,6 +42,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_facility.* TO 'rs_facility_
 -- rollingstone-facility-service migrations (Flyway): DDL on its own schema only, TLS only.
 CREATE USER IF NOT EXISTS 'rs_facility_migrator'@'%' IDENTIFIED BY '@@FACILITY_MIGRATOR_PASSWORD@@' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_facility.* TO 'rs_facility_migrator'@'%';
+
+-- rollingstone-masterdata-service runtime: DML only, on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_masterdata_app'@'%' IDENTIFIED BY '@@MASTERDATA_APP_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON rollingstone_masterdata.* TO 'rs_masterdata_app'@'%';
+
+-- rollingstone-masterdata-service migrations (Flyway): DDL on its own schema only, TLS only.
+CREATE USER IF NOT EXISTS 'rs_masterdata_migrator'@'%' IDENTIFIED BY '@@MASTERDATA_MIGRATOR_PASSWORD@@' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON rollingstone_masterdata.* TO 'rs_masterdata_migrator'@'%';
 
 -- Keycloak: its own schema only.
 CREATE USER IF NOT EXISTS 'keycloak'@'%' IDENTIFIED BY '@@KEYCLOAK_DB_PASSWORD@@' REQUIRE SSL;

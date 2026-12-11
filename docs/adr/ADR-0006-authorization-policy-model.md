@@ -124,3 +124,4 @@
 | Date | Change |
 |---|---|
 | 2026-12-10 | Accepted (Phase 3a decisions D2 and D3). |
+| 2026-12-11 | Section 4 clarified for resources that belong to no facility (Phase 3a section 6, master data): reading them is covered by any grant, narrowed by the grant's owner; changing them needs an `ALL` grant, narrowed by its owner, and a resource shared by every owner needs `ALL` with no owner. Policy version `rollingstone-policy-3`. Section 5 unchanged. |

@@ -48,6 +48,8 @@ public final class RealmRenderer {
     public static final Set<String> RESERVED_TENANT_KEYS = Set.of("platform");
     public static final String PLATFORM_REALM = "rollingstone-platform";
     private static final String GENERATED_CHARACTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    /** A password this renderer generated earlier; anything else in a credentials file is replaced, never trusted. */
+    public static final Pattern KEPT_PASSWORD = Pattern.compile("test-[" + GENERATED_CHARACTERS + "]{24}");
 
     /** A {@code rollingstone-<service>-client} workload client in a tenant realm (DEV-12). */
     public record WorkloadClient(String clientId, RSAPublicKey publicKey, String keyId, List<String> scopes,
@@ -85,7 +87,9 @@ public final class RealmRenderer {
             new TestUser("supervisor", List.of("inbound-supervisor")),
             new TestUser("picker", List.of("picker")),
             new TestUser("lockout", List.of("picker")),
-            new TestUser("admin", List.of("tenant-administrator")));
+            new TestUser("admin", List.of("tenant-administrator")),
+            new TestUser("maintainer", List.of("master-data-maintainer")),
+            new TestUser("approver", List.of("master-data-approver")));
 
     /** @param realmJson the realm; @param userPasswords username to generated password */
     public record Rendered(String realmName, String realmJson, Map<String, String> userPasswords) {
@@ -104,9 +108,20 @@ public final class RealmRenderer {
     public static Rendered render(String template, String tenantKey, List<String> webRedirectUris, List<String> webOrigins,
             List<String> rfRedirectUris, Map<String, String> serviceJwksUrls, List<WorkloadClient> clients,
             List<TestUser> users) {
+        return render(template, tenantKey, webRedirectUris, webOrigins, rfRedirectUris, serviceJwksUrls, clients, users,
+                Map.of());
+    }
+
+    /**
+     * As above, keeping the given passwords (username to password) of users rendered before, so that rendering again
+     * never leaves a credentials file that disagrees with the users already in Keycloak. New users get new passwords.
+     */
+    public static Rendered render(String template, String tenantKey, List<String> webRedirectUris, List<String> webOrigins,
+            List<String> rfRedirectUris, Map<String, String> serviceJwksUrls, List<WorkloadClient> clients,
+            List<TestUser> users, Map<String, String> existingPasswords) {
         requireTenantKey(tenantKey);
         Map<String, String> passwords = new LinkedHashMap<>();
-        List<String> userJson = users(users, tenantKey, passwords);
+        List<String> userJson = users(users, tenantKey, passwords, existingPasswords);
         StringBuilder workloads = new StringBuilder();
         for (WorkloadClient client : clients) {
             workloads.append(",\n    ").append(clientJson(client));
@@ -125,8 +140,14 @@ public final class RealmRenderer {
 
     /** Renders the tenant-less {@code rollingstone-platform} realm (DEV-12 point 2). */
     public static Rendered renderPlatform(String template, List<String> cliRedirectUris, List<TestUser> users) {
+        return renderPlatform(template, cliRedirectUris, users, Map.of());
+    }
+
+    /** As above, keeping the given passwords of users rendered before. */
+    public static Rendered renderPlatform(String template, List<String> cliRedirectUris, List<TestUser> users,
+            Map<String, String> existingPasswords) {
         Map<String, String> passwords = new LinkedHashMap<>();
-        List<String> userJson = users(users, "platform", passwords);
+        List<String> userJson = users(users, "platform", passwords, existingPasswords);
         String realm = template
                 .replace("${CLI_REDIRECT_URIS}", array(cliRedirectUris))
                 .replace("${USERS_ARRAY}", "[\n    " + String.join(",\n    ", userJson) + "\n  ]");
@@ -173,11 +194,13 @@ public final class RealmRenderer {
         return out.toString();
     }
 
-    private static List<String> users(List<TestUser> users, String realmKey, Map<String, String> passwords) {
+    private static List<String> users(List<TestUser> users, String realmKey, Map<String, String> passwords,
+            Map<String, String> existingPasswords) {
         List<String> userJson = new ArrayList<>();
         for (TestUser user : users) {
             String username = user.persona() + "." + realmKey;
-            String password = password();
+            String kept = existingPasswords.get(username);
+            String password = kept != null && KEPT_PASSWORD.matcher(kept).matches() ? kept : password();
             passwords.put(username, password);
             userJson.add(userJson(username, user, realmKey, password));
         }
@@ -327,12 +350,13 @@ public final class RealmRenderer {
             int separator = spec.indexOf('=');
             jwksUrls.put(spec.substring(0, separator), spec.substring(separator + 1));
         }
+        Map<String, String> existingPasswords = readCredentials(Path.of(single(options, "credentials-out")));
         Rendered rendered = options.containsKey("platform-template")
                 ? renderPlatform(Files.readString(Path.of(single(options, "platform-template"))),
-                        options.getOrDefault("cli-redirect", List.of()), PLATFORM_TEST_USERS)
+                        options.getOrDefault("cli-redirect", List.of()), PLATFORM_TEST_USERS, existingPasswords)
                 : render(Files.readString(Path.of(single(options, "template"))), single(options, "tenant"),
                         options.getOrDefault("web-redirect", List.of()), options.getOrDefault("web-origin", List.of()),
-                        options.getOrDefault("rf-redirect", List.of()), jwksUrls, clients, TEST_USERS);
+                        options.getOrDefault("rf-redirect", List.of()), jwksUrls, clients, TEST_USERS, existingPasswords);
         Path out = Path.of(single(options, "out"));
         Files.createDirectories(out.toAbsolutePath().getParent());
         writePrivate(out, rendered.realmJson());
@@ -342,6 +366,20 @@ public final class RealmRenderer {
         writePrivate(Path.of(single(options, "credentials-out")), credentials.toString());
         System.out.println("Rendered " + rendered.realmName() + " with " + clients.size() + " workload client(s) and "
                 + rendered.userPasswords().size() + " test user(s)");
+    }
+
+    /** The username=password lines of an earlier credentials file, or nothing if there is none. */
+    public static Map<String, String> readCredentials(Path file) throws IOException {
+        Map<String, String> passwords = new LinkedHashMap<>();
+        if (Files.isRegularFile(file)) {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                int separator = line.indexOf('=');
+                if (!line.startsWith("#") && separator > 0) {
+                    passwords.put(line.substring(0, separator).trim(), line.substring(separator + 1).trim());
+                }
+            }
+        }
+        return passwords;
     }
 
     private static void writePrivate(Path path, String content) throws IOException {

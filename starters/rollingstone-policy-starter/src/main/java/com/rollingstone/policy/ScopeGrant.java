@@ -41,7 +41,8 @@ public record ScopeGrant(String facility, String zone, String owner) {
      * warehouse they work in; zone-level data is narrowed by the zone.
      */
     public boolean covers(ScopedResource resource) {
-        boolean facilityMatches = ALL.equals(facility) || facility.equals(resource.facility());
+        boolean facilityMatches = ALL.equals(facility) || facility.equals(resource.facility())
+                || ScopedResource.NO_FACILITY.equals(resource.facility());
         boolean zoneMatches = zone == null || resource.zone() == null
                 || !ScopedResource.ENTIRE.equals(resource.zone()) && zone.equals(resource.zone());
         boolean ownerMatches = owner == null || resource.owner() == null

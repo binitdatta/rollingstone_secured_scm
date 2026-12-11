@@ -29,6 +29,7 @@ LOGIN_TIMEOUT_SECONDS = 300
 TENANT_KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # The name in messages; facility_api.py reuses sign_in, request and fail under its own name.
 PROGRAM = "access-api"
+ADMINISTRATOR = "tenant-administrator"
 
 
 def fail(message):
@@ -40,8 +41,11 @@ def b64url(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def sign_in(tenant):
-    """Returns an access token for the signed-in tenant administrator. The token is never printed."""
+def sign_in(tenant, username=None, role=None, _retry=False):
+    """Returns an access token; it is never printed. With a username, the token must be that person's, and the sign-in
+    form is pre-filled with it; with a role, the token must carry that role. If the browser is still signed in to the
+    realm as someone else, that Keycloak session is ended (OpenID Connect logout with its refresh token) and the sign-in
+    form appears again: a prompt=login form would stay locked to the old user."""
     realm = f"{KEYCLOAK}/realms/rollingstone-{tenant}/protocol/openid-connect"
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
@@ -77,15 +81,19 @@ def sign_in(tenant):
     except OSError as ex:
         fail(f"cannot listen on 127.0.0.1:{PORT} for the sign-in redirect ({ex.strerror}); is something else on it?")
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    authorize = realm + "/auth?" + urllib.parse.urlencode({
-        "client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "redirect_uri": REDIRECT_URI,
-        "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})
-    print(f"{PROGRAM}: sign in to {tenant} in your browser. If it does not open, visit:",
+    parameters = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "redirect_uri": REDIRECT_URI,
+                  "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
+    if username:
+        parameters["login_hint"] = username
+    authorize = realm + "/auth?" + urllib.parse.urlencode(parameters)
+    who = f" as {username}" if username else ""
+    print(f"{PROGRAM}: sign in to {tenant}{who} in your browser. If it does not open, visit:",
           file=sys.stderr)
     print(f"  {authorize}", file=sys.stderr)
     webbrowser.open(authorize)
     finished = done.wait(LOGIN_TIMEOUT_SECONDS)
     server.shutdown()
+    server.server_close()  # frees the port at once, for a second sign-in in the same command
     if not finished:
         fail("no sign-in within five minutes")
     if "error" in result or not result.get("code"):
@@ -99,10 +107,31 @@ def sign_in(tenant):
     token = body["access_token"]
     payload = token.split(".")[1]
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    roles = claims.get("realm_access", {}).get("roles", [])
+    roles = sorted(r for r in claims.get("realm_access", {}).get("roles", []) if not r.startswith("default-roles-"))
+    signed_in = claims.get("preferred_username")
+    wanted = username or (f"someone with the role {role}" if role else None)
+    if (username and signed_in != username) or (role and role not in roles):
+        end_session(realm, body.get("refresh_token"))
+        if _retry:
+            fail(f"you signed in as {signed_in}, not as {wanted}; that session is now signed out, run the command"
+                 " again")
+        print(f"{PROGRAM}: the browser was signed in to {tenant} as {signed_in}; that session is now signed out."
+              f" Sign in as {wanted}.", file=sys.stderr)
+        return sign_in(tenant, username, role, _retry=True)
     print(f"{PROGRAM}: signed in as {claims.get('preferred_username')} (tenant {claims.get('tenant')}, roles {roles})",
           file=sys.stderr)
     return token
+
+
+def end_session(realm, refresh_token):
+    """Ends the Keycloak session the refresh token belongs to (rollingstone-web is a public client)."""
+    if not refresh_token:
+        fail("the token response had no refresh token, so the browser's session cannot be ended; sign out in the"
+             " browser and run the command again")
+    form = urllib.parse.urlencode({"client_id": CLIENT_ID, "refresh_token": refresh_token}).encode()
+    status, _, body = request("POST", realm + "/logout", None, form, "application/x-www-form-urlencoded")
+    if status != 204:
+        fail(f"ending the browser's Keycloak session answered {status}: {body.get('error_description', '')}")
 
 
 def request(method, url, token, data=None, content_type="application/json", headers=None):
@@ -182,19 +211,19 @@ def main(args):
         fail(usage)
     tenant, command, rest = args[0], args[1], args[2:]
     if command == "users" and len(rest) <= 1:
-        token = sign_in(tenant)
+        token = sign_in(tenant, role=ADMINISTRATOR)
         query = urllib.parse.urlencode({"search": rest[0]} if rest else {"max": 100})
         _, users = call("GET", "/users?" + query, token)
         for user in users:
             print(f"{user['username']:<32} {'enabled' if user['enabled'] else 'disabled':<9} {user['id']}")
     elif command == "roles" and not rest:
-        _, roles = call("GET", "/roles", sign_in(tenant))
+        _, roles = call("GET", "/roles", sign_in(tenant, role=ADMINISTRATOR))
         for role in roles:
             print(f"{role['name']:<26} {'privileged' if role['privileged'] else '':<11} {role['description']}")
     elif command == "show" and len(rest) == 1:
-        show(sign_in(tenant), rest[0])
+        show(sign_in(tenant, role=ADMINISTRATOR), rest[0])
     elif command == "history" and len(rest) == 1:
-        token = sign_in(tenant)
+        token = sign_in(tenant, role=ADMINISTRATOR)
         _, history = call("GET", f"/users/{user_id(token, rest[0])}/history", token)
         for entry in history:
             scopes = ", ".join("/".join(v for v in (s["facility"], s.get("zone"), s.get("owner")) if v)
@@ -202,14 +231,14 @@ def main(args):
             print(f"v{entry['version']} {entry['changedAt']} {entry['change']:<8} {entry['status']:<8} by"
                   f" {entry['changedBy']}: {scopes}")
     elif command in ("grant", "revoke") and len(rest) == 2:
-        token = sign_in(tenant)
+        token = sign_in(tenant, role=ADMINISTRATOR)
         call("PUT" if command == "grant" else "DELETE", f"/users/{user_id(token, rest[0])}/roles/{rest[1]}", token,
              ok=(204,))
         print(f"{'Granted' if command == 'grant' else 'Revoked'} {rest[1]}.")
         show(token, rest[0])
     elif command == "scopes" and len(rest) >= 2:
         scopes = [] if rest[1:] == ["none"] else [parse_scope(s) for s in rest[1:]]
-        token = sign_in(tenant)
+        token = sign_in(tenant, role=ADMINISTRATOR)
         uid = user_id(token, rest[0])
         headers, _ = call("GET", "/users/" + uid, token)
         call("PUT", f"/users/{uid}/scopes", token, {"scopes": scopes}, {"If-Match": headers["ETag"]})
@@ -220,7 +249,7 @@ def main(args):
             typed = input(f"Disable {rest[0]} in {tenant}? Their sessions end now. Type the username to confirm: ")
             if typed.strip() != rest[0]:
                 fail("not confirmed; nothing changed")
-        token = sign_in(tenant)
+        token = sign_in(tenant, role=ADMINISTRATOR)
         uid = user_id(token, rest[0])
         headers, _ = call("GET", "/users/" + uid, token)
         call("POST", f"/users/{uid}/disable", token, headers={"If-Match": headers["ETag"]})

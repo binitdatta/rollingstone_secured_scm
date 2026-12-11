@@ -76,7 +76,7 @@ never used by a Rollingstone service: it is left for a developer's own Keycloak.
 | `rollingstone-tenant-service` API / actuator and `/actuator/jwks` | 8092 / 8093 |
 | `rollingstone-access-service` API / actuator and `/actuator/jwks` | 8094 / 8095 |
 | `rollingstone-facility-service` API / actuator | 8096 / 8097 |
-| Master-data service (Phase 3a) | 8098 / 8099 |
+| `rollingstone-masterdata-service` API / actuator | 8098 / 8099 |
 | Platform operator sign-in (`tenant-api.sh`, loopback redirect) | 127.0.0.1:4299 |
 
 ### Inventory service on the local stack
@@ -127,7 +127,7 @@ SPRING_PROFILES_ACTIVE=local java -jar \
   services/rollingstone-tenant-service/target/rollingstone-tenant-service-0.1.0-SNAPSHOT.jar         # :8092, actuator :8093
 infra/local/api/tenant-api.sh provision tenant-a "Synthetic Tenant A"   # signs you in as a platform operator
 infra/local/api/tenant-api.sh provision tenant-b "Synthetic Tenant B"
-infra/local/native/setup.sh keycloak                   # stand-in workload clients; synthetic users controller, supervisor, picker
+infra/local/native/setup.sh keycloak                   # stand-in clients; personas controller, supervisor, picker, maintainer, approver (sign-ins checked)
 infra/local/native/setup.sh check
 
 SPRING_PROFILES_ACTIVE=local java -jar \
@@ -147,13 +147,19 @@ SPRING_PROFILES_ACTIVE=local java -jar \
 infra/local/api/facility-api.sh tenant-a create-warehouse WH1 "Synthetic DC 1" America/Chicago
 infra/local/api/facility-api.sh tenant-a generate WH1 RSV "{zone}-{aisle}-{bay}-{level}" 1-20:2 1-50:3 A,B,C,D
 
+SPRING_PROFILES_ACTIVE=local java -jar \
+  services/rollingstone-masterdata-service/target/rollingstone-masterdata-service-0.1.0-SNAPSHOT.jar # :8098, actuator :8099
+infra/local/api/masterdata-api.sh tenant-a maintainer.tenant-a create-partner SUP-1 SUPPLIER "Synthetic Supply"
+infra/local/api/masterdata-api.sh tenant-a approver.tenant-a requests
+infra/local/api/masterdata-api.sh tenant-a approver.tenant-a approve REQUEST_ID
+
 TOKEN=$(infra/local/native/token.sh tenant-a rollingstone-wave-planning-service-client)
 curl -H "Authorization: Bearer $TOKEN" "http://localhost:8090/v1/inventory/availability?warehouseId=WH-1&sku=SKU-1"
 ```
 
 What it changes on your servers:
 - **MySQL:** one schema per service (`rollingstone_inventory`, `rollingstone_tenant`, `rollingstone_access`,
-  `rollingstone_facility`), each with two TLS-only users: a DML-only runtime user (`rs_<service>_app`) and a DDL user
+  `rollingstone_facility`, `rollingstone_masterdata`), each with two TLS-only users: a DML-only runtime user (`rs_<service>_app`) and a DDL user
   for Flyway (`rs_<service>_migrator`).
 - **Keycloak:**
   - the `rollingstone-platform` realm, with synthetic platform operators in

@@ -79,6 +79,39 @@ class ScopeRulesTest {
     }
 
     @Test
+    void tenantLevelDataIsReadWhateverTheFacilityAndNarrowedByOwner() {
+        ScopedResource item = ScopedResource.tenantLevel("OWNER-1");
+        for (ScopeGrant reaches : new ScopeGrant[] { ScopeGrant.facility("WH1"), new ScopeGrant("WH1", "Z1", null),
+                new ScopeGrant("WH2", null, "OWNER-1"), ScopeGrant.facility(ScopeGrant.ALL) }) {
+            assertThat(policy(reaches).decide(new PolicyRequest(person(), "item", item, "read")).allowed())
+                    .as(reaches.toString()).isTrue();
+        }
+        assertThat(policy(new ScopeGrant("WH1", null, "OWNER-2")).decide(new PolicyRequest(person(), "item", item,
+                "read")).reason()).isEqualTo(PolicyDecision.OUT_OF_SCOPE);
+        assertThat(new ScopePolicy((tenant, subject) -> Optional.empty()).decide(new PolicyRequest(person(), "item",
+                item, "read")).reason()).as("still deny by default").isEqualTo(PolicyDecision.NO_SCOPE);
+        assertThatThrownBy(() -> ScopeGrant.facility(ScopedResource.NO_FACILITY))
+                .as("no warehouse can be named like the marker").isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void changingTenantLevelDataNeedsATenantWideGrant() {
+        ScopedResource item = ScopedResource.tenantWide("OWNER-1");
+        ScopedResource supplier = ScopedResource.tenantWide(ScopedResource.ENTIRE);
+        for (ScopeGrant narrow : new ScopeGrant[] { ScopeGrant.facility("WH1"), new ScopeGrant("WH1", null, "OWNER-1"),
+                new ScopeGrant(ScopeGrant.ALL, null, "OWNER-2") }) {
+            assertThat(policy(narrow).decide(new PolicyRequest(person(), "item", item, "change")).allowed())
+                    .as(narrow.toString()).isFalse();
+        }
+        assertThat(policy(new ScopeGrant(ScopeGrant.ALL, null, "OWNER-1")).decide(new PolicyRequest(person(), "item",
+                item, "change")).allowed()).isTrue();
+        assertThat(policy(new ScopeGrant(ScopeGrant.ALL, null, "OWNER-1")).decide(new PolicyRequest(person(), "partner",
+                supplier, "change")).allowed()).as("an owner-limited grant changes no shared partner").isFalse();
+        assertThat(policy(ScopeGrant.facility(ScopeGrant.ALL)).decide(new PolicyRequest(person(), "partner", supplier,
+                "change")).allowed()).isTrue();
+    }
+
+    @Test
     void disabledUsersAreDeniedEvenInScope() {
         ScopePolicy policy = new ScopePolicy((tenant, subject) -> Optional.of(new UserScopes(SUBJECT,
                 UserScopes.Status.DISABLED, List.of(ScopeGrant.facility(ScopeGrant.ALL)), 3)));
@@ -125,6 +158,20 @@ class ScopeRulesTest {
         assertThat(ScopeFilter.of(List.of(ScopeGrant.facility(ScopeGrant.ALL))).predicate("warehouse_id", null, null)
                 .sql()).isEqualTo("(1 = 1)");
         assertThatThrownBy(() -> ScopeFilter.none().predicate("warehouse_id; DROP TABLE x", null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theOwnerPredicateIgnoresFacilitiesAndNarrowsByOwner() {
+        ScopeFilter.Predicate owners = ScopeFilter.of(List.of(new ScopeGrant("WH1", null, "OWNER-1"),
+                new ScopeGrant("WH2", "Z1", "OWNER-2"))).ownerPredicate("owner_id");
+        assertThat(owners.sql()).isEqualTo("((owner_id IS NULL OR owner_id = :scope_o0)"
+                + " OR (owner_id IS NULL OR owner_id = :scope_o1))");
+        assertThat(owners.params()).isEqualTo(Map.of("scope_o0", "OWNER-1", "scope_o1", "OWNER-2"));
+        assertThat(ScopeFilter.of(List.of(new ScopeGrant("WH1", null, "OWNER-1"), ScopeGrant.facility("WH2")))
+                .ownerPredicate("owner_id").sql()).as("a grant without owner sees every owner").isEqualTo("1 = 1");
+        assertThat(ScopeFilter.none().ownerPredicate("owner_id").sql()).isEqualTo("1 = 0");
+        assertThatThrownBy(() -> ScopeFilter.none().ownerPredicate("owner_id OR 1=1"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

@@ -295,6 +295,7 @@ public class TenantProvisioner {
             case ACTIVATE -> activate(current, run);
             case WORKLOAD_ACCESS -> workloadAccess(current);
             case ADMINISTRATOR_SCOPE -> administratorScope(current, tenant);
+            case RESTRICT_DEFAULT_ROLE -> restrictDefaultRole(current);
         };
     }
 
@@ -438,6 +439,23 @@ public class TenantProvisioner {
                 .getTokenValue();
         String result = access.bootstrapAdministrator(token, userId);
         return detail + "first administrator's scope ALL: " + result + " by rollingstone-access-service";
+    }
+
+    /**
+     * Empties the realm's default role, as the template means it (DEV-05: no offline tokens; least privilege): Keycloak
+     * fills it when a realm is created through the Admin API. Idempotent: an empty default role is left as it is.
+     */
+    private String restrictDefaultRole(Tenant tenant) {
+        String realm = tenant.realm();
+        String role = "default-roles-" + realm;
+        List<JsonNode> composites = keycloak.roleComposites(realm, role);
+        if (composites.isEmpty()) {
+            return "default role " + role + " grants nothing";
+        }
+        keycloak.removeRoleComposites(realm, role, composites);
+        return "removed " + composites.stream().map(composite -> composite.path("name").asString()).sorted()
+                .collect(java.util.stream.Collectors.joining(", ")) + " from the default role " + role
+                + "; it grants nothing (DEV-05)";
     }
 
     /** The full-state event payload (WMS §17 revision R6). */

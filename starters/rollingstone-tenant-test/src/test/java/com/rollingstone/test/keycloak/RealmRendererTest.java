@@ -199,6 +199,28 @@ class RealmRendererTest {
         });
     }
 
+    @Test
+    void renderingAgainKeepsThePasswordsOfUsersRenderedBefore() throws Exception {
+        RealmRenderer.Rendered first = RealmRenderer.render(template(), "tenant-a", List.of(), List.of(), List.of(),
+                JWKS_URLS, List.of(), RealmRenderer.TEST_USERS);
+        java.util.Map<String, String> earlier = new java.util.LinkedHashMap<>(first.userPasswords());
+        earlier.remove("approver.tenant-a");
+        earlier.put("maintainer.tenant-a", "short\", \"injected");
+        RealmRenderer.Rendered again = RealmRenderer.render(template(), "tenant-a", List.of(), List.of(), List.of(),
+                JWKS_URLS, List.of(), RealmRenderer.TEST_USERS, earlier);
+        assertThat(again.userPasswords().get("supervisor.tenant-a")).isEqualTo(first.userPasswords().get("supervisor.tenant-a"));
+        assertThat(again.userPasswords().get("approver.tenant-a")).as("a new user gets a new password")
+                .isNotEqualTo(first.userPasswords().get("approver.tenant-a")).matches(RealmRenderer.KEPT_PASSWORD);
+        assertThat(again.userPasswords().get("maintainer.tenant-a")).as("only generated passwords are kept")
+                .matches(RealmRenderer.KEPT_PASSWORD);
+        assertThat(again.realmJson()).doesNotContain("injected");
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("users", ".env");
+        java.nio.file.Files.writeString(file, "# comment\nsupervisor.tenant-a=test-abc\n");
+        assertThat(RealmRenderer.readCredentials(file)).containsExactly(java.util.Map.entry("supervisor.tenant-a", "test-abc"));
+        java.nio.file.Files.delete(file);
+        assertThat(RealmRenderer.readCredentials(file)).isEmpty();
+    }
+
     static JsonNode render(String tenant) throws Exception {
         List<WorkloadClient> clients = List.of(new WorkloadClient("rollingstone-wave-planning-service-client", key(3072),
                 "wave-1", List.of("inventory.reserve"), "service"));

@@ -176,6 +176,19 @@ public class KeycloakAdminClient {
                 + path(scopeId), null), 204, "Add default client scope");
     }
 
+    /** The roles a realm role is composed of (realm and client roles), as Keycloak represents them. */
+    public List<JsonNode> roleComposites(String realm, String role) {
+        HttpResponse<String> response = admin("GET", "/admin/realms/" + path(realm) + "/roles/" + path(role)
+                + "/composites", null);
+        require(response, 200, "Read role composites");
+        return json.readTree(response.body()).valueStream().toList();
+    }
+
+    public void removeRoleComposites(String realm, String role, List<JsonNode> composites) {
+        require(admin("DELETE", "/admin/realms/" + path(realm) + "/roles/" + path(role) + "/composites",
+                json.writeValueAsString(composites)), 204, "Remove role composites");
+    }
+
     /** An unauthenticated GET of a public document (discovery, JWKS) on the configured Keycloak only. */
     public JsonNode publicDocument(String url) {
         if (!url.startsWith(keycloakUrl + "/realms/")) {
