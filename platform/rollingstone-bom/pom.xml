@@ -19,7 +19,7 @@
 
   <properties>
     <!-- DEV-01: latest Spring Boot 4.1 patch. No other Boot line is allowed (enforced in rollingstone-parent). -->
-    <spring-boot.version>4.1.3</spring-boot.version>
+    <spring-boot.version>4.2.0</spring-boot.version>
     <!-- DEV-01: BC-FJA 2.0.0, CMVP certificate #4743 (FIPS 140-3, non-interim, sunset 2029-07-28). -->
     <bc-fips.version>2.0.0</bc-fips.version>
     <!-- BCJSSE and its util module from the 2.0.x line, which depends on bc-fips [2.0.0,2.1.0). They are not
